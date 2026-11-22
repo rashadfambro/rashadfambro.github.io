@@ -433,13 +433,13 @@ function deleteFinance(row, description, amount) {
 function drafts_(contacts) {
   const mine = myDrafts_();
   try {
-    return GmailApp.getDrafts().slice(0, 150).map(d => {
+    return GmailApp.getDrafts().slice(0, 150).map(d => { try {
       const m = d.getMessage(), to = String(m.getTo() || '');
       const addrs = to.split(',').map(a => String((a.match(/<([^>]+)>/) || [])[1] || a).trim().toLowerCase()).filter(Boolean);
       if (!addrs.some(a => contacts[a]) && !mine[d.getId()]) return null;
       return { id: d.getId(), to: to, emails: addrs, from: String(m.getFrom() || ''), cc: m.getCc(), bcc: m.getBcc(), subject: m.getSubject(), body: String(m.getPlainBody() || '').slice(0, 6000), date: m.getDate().toISOString() };
-    }).filter(Boolean);
-  } catch (e) { return []; }
+    } catch (e) { if (!drafts_.err) { drafts_.err = 1; log_('drafts:skip', '', String(e && e.message || e)); } return null; } }).filter(Boolean);   // one odd draft can't hide the rest
+  } catch (e) { log_('drafts:error', '', String(e && e.message || e)); return []; }
 }
 
 /** Drafts written in the Command Center are listed even when they go to someone who isn't a lead or prospect yet. */
