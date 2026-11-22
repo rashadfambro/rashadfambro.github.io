@@ -37,6 +37,7 @@ textarea{min-height:90px;width:100%}
 .col{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:8px;min-height:120px}.col h3{font-size:.85rem;margin:2px 4px 8px;display:flex;justify-content:space-between}
 .col.over{outline:2px dashed var(--accent)}
 .pc{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:8px 10px;margin-bottom:8px;cursor:pointer;font-size:.85rem;width:100%;text-align:left;color:var(--ink);font-family:inherit}
+.pc{box-sizing:border-box;min-width:0;max-width:100%;overflow:hidden;white-space:normal;overflow-wrap:anywhere;word-break:break-word;display:block}.pc span{overflow-wrap:anywhere}.col{min-width:0}.pc .nx{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .pc.lead{border-left-color:var(--mint)}.pc b{display:block;font-size:.92rem}.pc .muted{font-size:.78rem}.pc:focus-visible{outline:2px solid var(--accent)}
 .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:6px 0 12px}
 #drawer{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;justify-content:flex-end;z-index:8}#drawer[hidden]{display:none}
@@ -107,7 +108,7 @@ function load(){ $("#updated").textContent = "Loading…"; const slow = setTimeo
     const keep = D && D.env === d.env ? {calendar: D.calendar, inbox: D.inbox, drafts: D.drafts} : {calendar: null, inbox: null, drafts: null};
     D = Object.assign({}, d, keep);
     $("#updated").textContent = "Updated " + when(d.generated) + (ENV === "test" ? " · TEST DATA" : ""); render(); if (OPEN && OPEN.kind) openContact(OPEN.kind, OPEN.row, OPEN.email, true, OPEN.business);
-    call("getExtras", ENV, S.inboxDays).then(x => { if (!D) return; D.calendar = x.calendar || []; D.inbox = x.inbox || []; D.drafts = x.drafts || []; if (["today","emails","pipeline"].indexOf(tab) >= 0) { render(); if (OPEN && OPEN.kind) openContact(OPEN.kind, OPEN.row, OPEN.email, true, OPEN.business); } })
+    call("getExtras", ENV, S.inboxDays).then(x => { if (!D) return; D.calendar = x.calendar || []; D.inbox = x.inbox || []; D.drafts = x.drafts || []; D.from = x.from && x.from.length ? x.from : D.from; if (["today","emails","pipeline"].indexOf(tab) >= 0) { render(); if (OPEN && OPEN.kind) openContact(OPEN.kind, OPEN.row, OPEN.email, true, OPEN.business); } })
       .catch(() => { if (!D) return; D.calendar = D.calendar || []; D.inbox = D.inbox || []; D.drafts = D.drafts || []; if (tab === "today" || tab === "emails") render(); });
   }).catch(e => { clearTimeout(slow); $("#main").innerHTML = `<div class="card">Could not load: ${esc(e)} <button class="btn" type="button" id="retry">Try again</button></div>`; $("#updated").textContent = "Not loaded"; }); }
 function tabsHTML(){ $("#tabs").innerHTML = TABS.map(([id,l]) => `<button role="tab" type="button" data-tab="${id}" aria-selected="${id===tab}">${esc(l)}${id==="today"&&D?` (${D.summary.alerts.length})`:""}${id==="emails"&&D&&D.drafts?` (${D.drafts.length})`:""}</button>`).join(""); }
@@ -136,7 +137,7 @@ function filtered(){
   out.sort((a, b) => { const x = key(a), y = key(b); return (x > y ? 1 : x < y ? -1 : 0) * P.dir; });
   return {all, out};
 }
-function card(c){ return `<button type="button" class="pc ${c.kind}" draggable="true" data-open="${c.kind}" data-row="${esc(c.row)}" data-email="${esc(c.email)}" data-biz="${esc(c.business)}"><b>${esc(c.business)}</b>${c.person?`<span>${esc(c.person)}</span><br>`:""}<span class="muted">${esc([c.loc, c.phone].filter(Boolean).join(" · "))}</span>${c.email?`<br><span class="muted">${esc(c.email)}</span>`:""}${c.next?`<br><span class="nx">Next: ${esc(c.next)}</span>`:""}<br><span class="muted">${esc(c.industry||(c.kind==="lead"?"Website lead":"Prospect"))}${c.tools?" · "+esc(c.tools):""}</span>${c.drafts.length?`<br><span class="pill">Draft ready</span>`:""}</button>`; }
+function card(c){ return `<button type="button" class="pc ${c.kind}" draggable="true" data-open="${c.kind}" data-row="${esc(c.row)}" data-email="${esc(c.email)}" data-biz="${esc(c.business)}"><b>${esc(c.business)}</b>${c.person?`<span>${esc(c.person)}</span><br>`:""}<span class="muted">${esc([c.loc, c.phone].filter(Boolean).join(" · "))}</span>${c.email?`<br><span class="muted">${esc(c.email)}</span>`:""}${c.next?`<span class="nx" title="${esc(c.next)}">Next: ${esc(c.next)}</span>`:"<br>"}<span class="muted">${esc(c.industry||(c.kind==="lead"?"Website lead":"Prospect"))}${c.tools?" · "+esc(c.tools):""}</span>${c.drafts.length?`<br><span class="pill">Draft ready</span>`:""}</button>`; }
 
 const SITE = ["https:", "", "rashadfambro.github.io", ""].join("/");
 const ME = "Rashad Fambro Consulting";
@@ -187,7 +188,7 @@ const VIEWS = {
         return `<section class="col" data-drop="${esc(sts[0])}" role="listitem" aria-label="${esc(label)}"><h3><span>${esc(label)}</span><span class="pill">${cards.length}</span></h3>${cards.slice(0,150).map(card).join("") || '<p class="muted" style="margin:4px">None</p>'}</section>`; }).join("")}</div>`}`; },
   emails(){ const ds = (D.drafts||[]).filter(d => !E.q || (d.to + " " + d.subject + " " + d.body).toLowerCase().indexOf(E.q) >= 0), cs = D.drafts ? contacts() : [];
     const who = (d) => { const c = cs.find(x => x.email && d.emails.indexOf(x.email.toLowerCase()) >= 0); return c ? `<button type="button" class="linkish" data-open="${c.kind}" data-row="${esc(c.row)}" data-email="${esc(c.email)}" data-biz="${esc(c.business)}">${esc(c.business)}</button><br>` : ""; };
-    return `<h2>Drafts Ready to Send</h2><p class="muted">Cold emails and follow-ups in your Gmail Drafts that are addressed to your leads, prospects or clients. Check the recipient, preview or edit, then send. Each draft also appears on that prospect's card.</p>
+    return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2>Drafts Ready to Send</h2><button class="btn primary" type="button" id="newMail">New email</button></div><p class="muted">Cold emails and follow-ups in your Gmail Drafts that are addressed to your leads, prospects or clients. Drafts you start here are listed too. Check the From and To addresses, edit and save, then send. Each draft also appears on that prospect's card.</p>
       <div class="toolbar"><label>Search drafts<input id="eq" type="search" value="${esc(E.q)}" placeholder="Business, email, subject…"></label></div>
       ${D.drafts===null?'<p class="muted">Loading drafts…</p>':table([["To",d=>who(d)+`<span class="addr">${esc(d.to)}</span>${d.cc?`<br><span class="muted">Cc ${esc(d.cc)}</span>`:""}${d.bcc?`<br><span class="muted">Bcc ${esc(d.bcc)}</span>`:""}`],["Subject",d=>esc(d.subject)],["Created",d=>esc(day(d.date))],["",d=>`<button class="btn" type="button" data-draft="${esc(d.id)}" data-dact="edit">Preview / edit</button><button class="btn primary" type="button" data-draft="${esc(d.id)}" data-dact="send">Send</button><button class="btn" type="button" data-draft="${esc(d.id)}" data-dact="discard">Discard</button>`]], ds, "No business drafts right now.")}
       <h2>Business Inbox (Unread, Last ${esc(S.inboxDays)} Days)</h2>${inboxTable()}`; },
@@ -332,15 +333,29 @@ function leadSearchForm(){ OPEN = null; const searches = (D.requests||[]).filter
       <button class="btn primary" type="submit" style="margin-top:8px">Start search</button></form>
     <h3>Recent Searches</h3>${table([["Sent",r=>esc(when(r.Time))],["Search",r=>esc(r["Client / topic"])],["Status",r=>`<span class="pill">${esc(r.Status)}</span>`],["Result",r=>esc(r.Response)]], searches, "No searches yet.")}`;
   $("#drawer").hidden = false; $("#lsForm [name=industry]").focus(); }
+const addrOf = (v) => String((String(v||"").match(/<([^>]+)>/) || [])[1] || v || "").trim().toLowerCase();
+function fromSelect(cur){ const list = (D.from && D.from.length ? D.from : ["rashadfambro@gmail.com"]), c = addrOf(cur) || list[0];
+  return `<label>From<select name="from">${list.concat(list.indexOf(c) < 0 ? [c] : []).map(a => `<option value="${esc(a)}"${a===c?" selected":""}>Rashad Fambro &lt;${esc(a)}&gt;</option>`).join("")}</select></label>`; }
+function contactList(){ return `<datalist id="ctList">${contacts().filter(c => c.email).map(c => `<option value="${esc(c.email)}">${esc(c.business)}</option>`).join("")}</datalist>`; }
+function composer(pre){ pre = pre || {}; OPEN = {compose:true};
+  $("#dSheet").innerHTML = `<div style="display:flex;justify-content:space-between"><h2 id="dTitle" style="margin:0">New Email</h2><button class="btn" type="button" id="dClose">Close</button></div>
+    <form id="nwForm" class="card" style="margin-top:10px">${fromSelect()}
+      <label style="margin-top:6px">To<input name="to" list="ctList" value="${esc(pre.to||"")}" placeholder="name@business.com (separate several with commas)" required autocomplete="off"></label>${contactList()}
+      <div class="fgrid"><label>Cc<input name="cc"></label><label>Bcc<input name="bcc" value="${esc(S.bccMe?"rashadfambro@gmail.com":"")}"></label></div>
+      <label style="margin-top:6px">Subject<input name="subject" value="${esc(pre.subject||"")}" required placeholder="Their business + Rashad Fambro Consulting: topic"></label>
+      <label style="margin-top:6px">Message<textarea name="body" required style="min-height:260px">${esc(pre.body||sig())}</textarea></label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn" type="submit" data-mode="draft">Save as draft</button><button class="btn primary" type="submit" data-mode="send">Send</button></div></form>`;
+  $("#drawer").hidden = false; $("#nwForm [name=to]").focus(); }
 function draftEditor(id){ const d = (D.drafts||[]).find(x => x.id === id); if (!d) { toast("That draft is gone. Refreshing."); load(); return; }
   OPEN = {draft:id};
   $("#dSheet").innerHTML = `<div style="display:flex;justify-content:space-between"><h2 id="dTitle" style="margin:0">Draft Email</h2><button class="btn" type="button" id="dClose">Close</button></div>
-    <form id="dForm" class="card" style="margin-top:10px"><div class="toline">To: <b class="addr">${esc(d.to)}</b></div>
+    <form id="dForm" class="card" style="margin-top:10px">${fromSelect(d.from)}
+      <label style="margin-top:6px">To<input name="to" list="ctList" value="${esc(d.to)}" required autocomplete="off"></label>${contactList()}
       <div class="fgrid"><label>Cc<input name="cc" value="${esc(d.cc)}"></label><label>Bcc<input name="bcc" value="${esc(d.bcc || (S.bccMe?"rashadfambro@gmail.com":""))}"></label></div>
       <label style="margin-top:6px">Subject<input name="subject" value="${esc(d.subject)}" required></label><label style="margin-top:6px">Message<textarea name="body" required style="min-height:260px">${esc(d.body)}</textarea></label>
-      <p class="muted">Sending with no changes keeps the draft exactly as it is in Gmail (formatting and links included). Editing sends your edited text as plain text.</p>
-      <button class="btn primary" type="submit">Send</button> <a class="btn" href="${GMAIL_DRAFTS}" target="_blank" rel="noopener">Open Gmail drafts</a></form>`;
-  $("#dForm").dataset.orig = JSON.stringify({subject:d.subject, body:d.body, cc:d.cc||"", bcc:d.bcc||""});
+      <p class="muted">Saving or sending with no changes keeps the draft exactly as it is in Gmail (formatting and links included). Edited drafts are saved as plain text.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" type="submit" data-mode="save">Save draft</button><button class="btn primary" type="submit" data-mode="send">Send</button> <a class="btn" href="${GMAIL_DRAFTS}" target="_blank" rel="noopener">Open Gmail drafts</a></div></form>`;
+  $("#dForm").dataset.orig = JSON.stringify({from:addrOf(d.from)||((D.from||[])[0]||""), to:d.to, subject:d.subject, body:d.body, cc:d.cc||"", bcc:d.bcc||""});
   $("#drawer").hidden = false; }
 function render(){ tabsHTML(); $("#main").innerHTML = VIEWS[tab](); }
 function rerender(id){ const el = $("#"+id), pos = el && el.selectionStart; render(); const n = $("#"+id); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch(_) {} } }
@@ -351,6 +366,7 @@ document.addEventListener("click", e => {
   if (e.target.id === "retry") { load(); return; }
   const o = e.target.closest("[data-open]"); if (o) { openContact(o.dataset.open, o.dataset.row, o.dataset.email, false, o.dataset.biz); return; }
   if (e.target.closest("#addP")) { addProspectForm(); return; }
+  if (e.target.closest("#newMail")) { composer(); return; }
   if (e.target.closest("#leadSearch")) { leadSearchForm(); return; }
   if (e.target.closest("#dClose") || e.target === $("#drawer")) { $("#drawer").hidden = true; OPEN = null; return; }
   if (e.target.closest("#fClear")) { Object.assign(P, {q:"", src:"all", ind:"", loc:"", prod:"", stage:"", has:""}); render(); return; }
@@ -398,9 +414,14 @@ document.addEventListener("submit", e => { e.preventDefault(); const f = e.targe
   if (f.id === "mForm") { const mode = (e.submitter && e.submitter.dataset.mode) || "draft";
     if (mode === "send" && !confirm("Send this email now from your Gmail?\n\nTo: " + OPEN.email + (v.cc ? "\nCc: " + v.cc : "") + (v.bcc ? "\nBcc: " + v.bcc : "") + "\nSubject: " + v.subject)) return;
     return act(call("emailContact", OPEN.kind, ref(), v.subject, v.body, mode, ENV, {cc: v.cc, bcc: v.bcc}), mode === "send" ? "Email sent to " + OPEN.email : "Saved to Gmail Drafts", e.submitter).then(ok => { if (ok) { f.querySelector("[name=subject]").value = ""; f.querySelector("[name=body]").value = ""; } }); }
-  if (f.id === "dForm") { const orig = JSON.parse(f.dataset.orig), changed = ["subject","body","cc","bcc"].some(k => (v[k]||"") !== (orig[k]||""));
-    if (!confirm("Send this email now?\n\nTo: " + $("#dForm .addr").textContent + "\nSubject: " + v.subject)) return;
-    return act(call("sendDraft", OPEN.draft, changed ? {subject:v.subject, body:v.body, cc:v.cc, bcc:v.bcc} : null, ENV), "Sent", btn).then(ok => { if (ok) { $("#drawer").hidden = true; OPEN = null; } }); }
+  if (f.id === "nwForm") { const mode = (e.submitter && e.submitter.dataset.mode) || "draft", m = {from:v.from, to:v.to, cc:v.cc, bcc:v.bcc, subject:v.subject, body:v.body};
+    if (mode === "send" && !confirm("Send this email now?\n\nFrom: " + v.from + "\nTo: " + v.to + (v.cc ? "\nCc: " + v.cc : "") + (v.bcc ? "\nBcc: " + v.bcc : "") + "\nSubject: " + v.subject)) return;
+    return act(call("composeEmail", m, mode, ENV), mode === "send" ? "Email sent to " + v.to : "Saved to Gmail Drafts", e.submitter).then(ok => { if (ok) { $("#drawer").hidden = true; OPEN = null; } }); }
+  if (f.id === "dForm") { const mode = (e.submitter && e.submitter.dataset.mode) || "send", orig = JSON.parse(f.dataset.orig), keys = ["from","to","subject","body","cc","bcc"];
+    const changed = keys.some(k => (v[k]||"") !== (orig[k]||"")), edits = {}; keys.forEach(k => { edits[k] = v[k] || ""; });
+    if (mode === "save") { if (!changed) { toast("No changes to save"); return; } return act(call("saveDraft", OPEN.draft, edits, ENV), "Draft saved", e.submitter).then(ok => { if (ok) { $("#drawer").hidden = true; OPEN = null; } }); }
+    if (!confirm("Send this email now?\n\nFrom: " + v.from + "\nTo: " + v.to + (v.cc ? "\nCc: " + v.cc : "") + (v.bcc ? "\nBcc: " + v.bcc : "") + "\nSubject: " + v.subject)) return;
+    return act(call("sendDraft", OPEN.draft, changed ? edits : null, ENV), "Sent", e.submitter).then(ok => { if (ok) { $("#drawer").hidden = true; OPEN = null; } }); }
   if (f.id === "setForm") { const ns = {env:v.env, theme:v.theme, startTab:v.startTab, refreshMin:Number(v.refreshMin), inboxDays:Number(v.inboxDays), bccMe:!!v.bccMe, signature:v.signature};
     const envChanged = ns.env !== S.env; btn.disabled = true;
     return call("saveSettings", ns).then(saved => { S = Object.assign({}, DEF_SETTINGS, saved && typeof saved === "object" ? saved : ns); ENV = S.env === "test" ? "test" : "live"; applyTheme(S.theme); applyEnv(); remember(); schedule(); toast("Settings saved"); if (envChanged) { D = null; load(); } else render(); })

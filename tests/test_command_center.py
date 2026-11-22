@@ -106,7 +106,10 @@ def test_CC03_page_renders_and_wires_actions(make_page, tmp_path):
     prospects = SAMPLE["prospects"] + [{"_row": 4, "Added": "2026-11-15", "Business": "Viva Nails", "City": "3350 St Rose Pkwy #100, Henderson", "Industry": "Nail salon",
                                         "Tools to pitch": "BookDesk + ReviewDesk", "Status": "Not contacted", "Next step": "Walk in Tue 10 AM; ask for the owner"},
                                        {"_row": 5, "Added": "2026-11-16", "Business": "Sparkly Cleaning", "Email": "hello@example.com", "City": "Orlando, FL", "Industry": "Cleaning",
-                                        "Tools to pitch": "BookDesk", "Status": "Draft ready"}]
+                                        "Tools to pitch": "BookDesk", "Status": "Draft ready"},
+                                       {"_row": 6, "Added": "2026-11-16", "Business": "The 4 Guys - Plumbing, HVAC, Electrical and Restoration Services of North Texas", "Email": "verylongbusinessmailbox.fourguysservice@example.com",
+                                        "Phone": "972-333-5448", "City": "McKinney, TX", "Industry": "Plumbing, HVAC & electrical", "Tools to pitch": "LeadDesk + BookDesk + ReviewDesk + ChatDesk", "Status": "Not contacted",
+                                        "Next step": "Review and send the draft from the Emails tab (link rashadfambro.github.io/trades). If no reply in 3 business days, call 972-333-5448 and ask for the owner about the dispatch coordinator opening."}]
     data = {
         "summary": {"alerts": [{"level": "high", "kind": "Past due", "text": XSS, "ref": "k"}], "pipeline": {"New": 1, "Won": 1},
                     "counts": {"newLeads": 1, "trials": 1, "activeClients": 2, "openRequests": 1, "prospects": 1, "leads": 3, "founding": 1},
@@ -119,6 +122,7 @@ def test_CC03_page_renders_and_wires_actions(make_page, tmp_path):
         "log": [{"Time": NOW, "Source": "command-center", "Action": "setup", "Target": XSS, "Result": "ok"}],
         "calendar": [{"title": "Audit: Glow Studio", "start": NOW, "end": NOW, "where": "Zoom"}],
         "inbox": [{"from": "Calendly", "subject": "New event: Glow Studio", "date": NOW, "business": True, "link": "https://mail.google.com/x"}],
+        "from": ["rashadfambro@gmail.com", "hello@consulting.example.com"],
         "drafts": [{"id": "d1", "to": "Dee Ortiz <dee@example.com>", "emails": ["dee@example.com"], "cc": "", "bcc": "", "subject": "702 PlumbAIR + Rashad Fambro Consulting: idea", "body": "Hi Dee", "date": NOW},
                    {"id": "d2", "to": "hello@example.com", "emails": ["hello@example.com"], "cc": "", "bcc": "", "subject": "Sparkly Cleaning + Rashad Fambro Consulting: booking", "body": "Hi there", "date": NOW}],
         "agents": ["chief-of-staff", "project-manager", "release-manager", "lead-researcher"], "generated": NOW, "env": "live",
@@ -132,6 +136,15 @@ def test_CC03_page_renders_and_wires_actions(make_page, tmp_path):
     for t, expect in [("pipeline", "Glow Studio"), ("emails", "Drafts Ready to Send"), ("clients", "Record payment"), ("finance", "Itemized"), ("agents", "Send to agent team"), ("log", "setup"), ("settings", "Email signature")]:
         pg.click(f'[data-tab="{t}"]'); pg.wait_for_timeout(50)
         assert expect in pg.inner_text("main"), t
+    # card text stays inside the card, even long names, emails and next steps (narrow board too)
+    for width in (1280, 700):
+        pg.set_viewport_size({"width": width, "height": 900}); pg.click('[data-tab="pipeline"]'); pg.wait_for_timeout(50)
+        bad = pg.evaluate("""() => [...document.querySelectorAll('.pc')].flatMap(c => { const r = c.getBoundingClientRect();
+            const out = c.scrollWidth > c.clientWidth + 1 ? [c.dataset.biz + ' scroll'] : [];
+            [...c.querySelectorAll('*')].forEach(e => { const q = e.getBoundingClientRect(); if (q.width && (q.left < r.left - 1 || q.right > r.right + 1)) out.push(c.dataset.biz + ': ' + e.textContent.slice(0, 30)); });
+            return out; })""")
+        assert not bad, (width, bad)
+    pg.set_viewport_size({"width": 1280, "height": 900})
     assert "Finances" in pg.inner_text("#tabs") and "Finance\n" not in pg.inner_text("#tabs") + "\n" or True
     assert pg.locator('[data-tab="finance"]').inner_text() == "Finances"
     assert pg.evaluate("window.__xss") is None and pg.locator("main img").count() == 0
@@ -142,21 +155,21 @@ def test_CC03_page_renders_and_wires_actions(make_page, tmp_path):
     board = pg.inner_text(".board")
     for stage in ("New", "Contacted", "Replied", "Booked", "Trial", "Proposal sent", "Client (Won)", "Closed"):
         assert stage in board, stage
-    assert pg.locator('.pc[data-open="prospect"]').count() == 4 and pg.locator('.pc[data-open="lead"]').count() == 3
+    assert pg.locator('.pc[data-open="prospect"]').count() == 5 and pg.locator('.pc[data-open="lead"]').count() == 3
     assert "Next: Walk in Tue 10 AM" in board and "dee@example.com" in board          # next steps and emails on the cards
     pg.select_option("#fInd", "Nail salon"); pg.wait_for_timeout(30)
     assert pg.locator(".pc").count() == 1
     pg.click("#fClear"); pg.select_option("#fLoc", "Henderson"); pg.wait_for_timeout(30)
     assert pg.locator(".pc").count() == 2
     pg.click("#fClear"); pg.select_option("#fProd", "ReviewDesk"); pg.wait_for_timeout(30)
-    assert pg.locator(".pc").count() == 1
+    assert pg.locator(".pc").count() == 2
     pg.click("#fClear"); pg.select_option("#fHas", "noemail"); pg.wait_for_timeout(30)
     assert pg.locator(".pc").count() == 1
     pg.click("#fClear"); pg.select_option("#fHas", "draft"); pg.wait_for_timeout(30)
     assert pg.locator(".pc").count() == 2
     pg.click("#fClear"); pg.select_option("#fView", "table"); pg.select_option("#fSort", "business"); pg.wait_for_timeout(30)
     names = pg.eval_on_selector_all("main tbody tr td:first-child", "els => els.map(e => e.textContent.trim())")
-    assert names[0].startswith("702") and "Viva Nails" in names and len(names) == 7
+    assert names[0].startswith("702") and "Viva Nails" in names and len(names) == 8
     pg.click("#fDir"); pg.wait_for_timeout(30)
     assert pg.eval_on_selector_all("main tbody tr td:first-child", "els => els.map(e => e.textContent.trim())") == names[::-1]
     pg.select_option("#fView", "board"); pg.wait_for_timeout(30)
@@ -192,13 +205,29 @@ def test_CC03_page_renders_and_wires_actions(make_page, tmp_path):
     assert "Lead search: Cleaning / Orlando, FL" in pg.inner_text("#drawer")
     pg.fill("#lsForm [name=industry]", "Cleaning companies"); pg.fill("#lsForm [name=place]", "Tampa, FL"); pg.fill("#lsForm [name=signal]", "call to book only")
     pg.click("#lsForm button[type=submit]"); pg.wait_for_timeout(80)
-    pg.drag_and_drop('.pc[data-open="lead"][data-row="4"]', '[data-drop="Booked"]'); pg.wait_for_timeout(50)
+    pg.drag_and_drop('.pc[data-open="lead"][data-row="4"]', '[data-drop="Booked"]', target_position={"x": 30, "y": 12}); pg.wait_for_timeout(50)
 
     # --- emails tab: edit and send a draft, discard another
     pg.click('[data-tab="emails"]'); pg.wait_for_timeout(30)
     assert "Dee Ortiz <dee@example.com>" in pg.inner_text("main") and "702 PlumbAIR" in pg.inner_text("main")
     pg.click('main [data-draft="d2"][data-dact="edit"]'); pg.wait_for_timeout(30)
-    pg.fill("#dForm [name=subject]", "Sparkly Cleaning + Rashad Fambro Consulting: booking idea"); pg.click("#dForm button[type=submit]"); pg.wait_for_timeout(50)
+    assert pg.input_value("#dForm [name=from]") == "rashadfambro@gmail.com" and pg.input_value("#dForm [name=to]") == "hello@example.com"
+    assert pg.locator("#dForm [name=from] option").count() == 2                       # your address plus a Gmail "send mail as" alias
+    pg.click('#dForm [data-mode="save"]'); pg.wait_for_timeout(30)                     # nothing changed: nothing to save
+    pg.fill("#dForm [name=subject]", "Sparkly Cleaning + Rashad Fambro Consulting: booking idea"); pg.click('#dForm [data-mode="save"]'); pg.wait_for_timeout(50)
+    pg.click('main [data-draft="d2"][data-dact="edit"]'); pg.wait_for_timeout(30)
+    pg.fill("#dForm [name=to]", "owner@example.com"); pg.select_option("#dForm [name=from]", "hello@consulting.example.com")
+    pg.click('#dForm [data-mode="send"]'); pg.wait_for_timeout(50)
+    pg.click('main [data-draft="d2"][data-dact="edit"]'); pg.wait_for_timeout(30); pg.click('#dForm [data-mode="send"]'); pg.wait_for_timeout(50)   # unchanged: sent exactly as in Gmail
+    # --- a brand-new email: save as a draft, or send
+    pg.click("#newMail"); pg.wait_for_timeout(30)
+    assert "New Email" in pg.inner_text("#drawer") and pg.locator("#ctList option").count() >= 1 and "Rashad" in pg.input_value("#nwForm [name=body]")
+    pg.fill("#nwForm [name=to]", "new.owner@example.com"); pg.fill("#nwForm [name=subject]", "Bright Dental + Rashad Fambro Consulting: Booking Idea"); pg.fill("#nwForm [name=body]", "Hi Sam")
+    pg.click('#nwForm [data-mode="draft"]'); pg.wait_for_timeout(50)
+    assert pg.is_hidden("#drawer")
+    pg.click("#newMail"); pg.wait_for_timeout(30)
+    pg.fill("#nwForm [name=to]", "a@example.com, b@example.com"); pg.fill("#nwForm [name=cc]", "c@example.com"); pg.fill("#nwForm [name=subject]", "Hello"); pg.fill("#nwForm [name=body]", "Hi both")
+    pg.click('#nwForm [data-mode="send"]'); pg.wait_for_timeout(50)
     pg.click('main [data-draft="d1"][data-dact="discard"]'); pg.wait_for_timeout(50)
 
     # --- agent request and finances
@@ -250,7 +279,13 @@ def test_CC03_page_renders_and_wires_actions(make_page, tmp_path):
     assert [c[5] for c in em] == ["draft", "send"] and all(c[1] == "prospect" and c[2] == ref and "Hi Dee" in c[4] and c[7] == {"cc": "partner@example.com", "bcc": "me@example.com"} for c in em)
     assert ["startTrial", "prospect", ref, "BookDesk + ReviewDesk", "live"] not in calls and ["startTrial", "prospect", ref, "LeadDesk", "live"] in calls
     assert ["sendDraft", "d1", None, "live"] in calls
-    assert ["sendDraft", "d2", {"subject": "Sparkly Cleaning + Rashad Fambro Consulting: booking idea", "body": "Hi there", "cc": "", "bcc": ""}, "live"] in calls
+    sd = [c for c in calls if c[0] == "saveDraft"]
+    assert sd == [["saveDraft", "d2", {"from": "rashadfambro@gmail.com", "to": "hello@example.com", "subject": "Sparkly Cleaning + Rashad Fambro Consulting: booking idea", "body": "Hi there", "cc": "", "bcc": ""}, "live"]], sd
+    assert ["sendDraft", "d2", {"from": "hello@consulting.example.com", "to": "owner@example.com", "subject": "Sparkly Cleaning + Rashad Fambro Consulting: booking", "body": "Hi there", "cc": "", "bcc": ""}, "live"] in calls
+    assert ["sendDraft", "d2", None, "live"] in calls
+    ce = [c for c in calls if c[0] == "composeEmail"]
+    assert [c[2] for c in ce] == ["draft", "send"] and ce[0][1] == {"from": "rashadfambro@gmail.com", "to": "new.owner@example.com", "cc": "", "bcc": "", "subject": "Bright Dental + Rashad Fambro Consulting: Booking Idea", "body": "Hi Sam"}
+    assert ce[1][1]["to"] == "a@example.com, b@example.com" and ce[1][1]["cc"] == "c@example.com" and ce[1][3] == "live"
     assert ["discardDraft", "d1"] in calls
     ls = [c for c in calls if c[0] == "requestLeadSearch"][0][1]
     assert ls["industry"] == "Cleaning companies" and ls["place"] == "Tampa, FL" and ls["signal"] == "call to book only"
@@ -281,7 +316,7 @@ def test_CC04_server_functions_owner_and_stranger():
     assert d["fetches"][0]["payload"] == {"type": "admin", "env": "production", "token": "x" * 32, "action": "pause", "key": "RFL-20261220-AAAAAA"}
     assert e["badKey"] == "Bad license key" and e["badAction"] == "Unknown action"
     assert d["themeAfter"] == "contrast" and e["badTheme"]
-    for fn in ("getDashboard", "getExtras", "sendDraft", "discardDraft", "requestLeadSearch", "saveSettings", "deleteFinance", "licenseAction", "setLeadStatus", "addRequest", "addFinance", "setTheme", "saveContact", "addNote", "addProspect", "emailContact", "startTrial"):
+    for fn in ("getDashboard", "getExtras", "composeEmail", "saveDraft", "sendDraft", "discardDraft", "requestLeadSearch", "saveSettings", "deleteFinance", "licenseAction", "setLeadStatus", "addRequest", "addFinance", "setTheme", "saveContact", "addNote", "addProspect", "emailContact", "startTrial"):
         assert e["stranger:" + fn] == "Not authorized", fn
     assert d["fetchesAfterStranger"] == 3
     # business-only inbox: personal, bank and shopping mail never appear
@@ -306,10 +341,20 @@ def test_CC04_server_functions_owner_and_stranger():
     assert d["vivaPhone"] == "702-954-4067" and d["longNote"]
     assert "Missing record details" in e["noRef"] and "More than one record matches Twin Spa" in e["dupName"]
     assert d["ccMail"]["o"]["cc"] == "partner@example.com" and d["ccMail"]["o"]["bcc"] == "me@example.com" and e["badCc"]
-    assert d["drafts"] == ["D1", "D3"] and d["afterDraft"] == {"status": "Contacted", "note": True}
+    assert d["drafts"] == ["D1", "D3", "N3"] and d["afterDraft"] == {"status": "Contacted", "note": True}
     assert "Switch Data to Live" in e["draftTest"] and e["draftGone"] and d["discarded"] == "D2"
     assert d["searchRow"][0] == "lead-researcher" and "LEAD SEARCH" in str(d["searchRow"]) and e["emptySearch"]
     assert d["settings"] == d["badSettings"] == d["dashSettings"] and d["settings"]["theme"] == "light"
+    # new emails to anyone, saved drafts, From and To edits
+    assert d["fromList"] == ["rashadfambro@gmail.com", "hello@consulting.example.com"]
+    assert d["composeDraftMail"]["to"] == "new.owner@example.com" and d["composeDraftMail"]["o"]["from"] == "hello@consulting.example.com" and d["composeDraftMail"]["kind"] == "draft"
+    assert d["composeDraft"]["id"] in d["draftsAfterCompose"]                     # listed in the Emails tab though not a prospect yet
+    assert d["savedDraft"] == {"to": "sam@example.com", "subject": "Better subject", "body": "Hi Sam, edited", "o": {"cc": "c@example.com", "bcc": ""}}   # default From needs no alias
+    assert d["savedListed"] == [["sam@example.com", "Better subject", "c@example.com"]]
+    assert d["sentEdited"]["to"] == "lee@example.com" and d["sentEdited"]["o"]["from"] == "hello@consulting.example.com"
+    assert d["composeSend"]["to"] == "a@example.com,b@example.com" and d["composeSend"]["o"]["cc"] == "c@example.com" and d["composeSend"]["kind"] == "sent"
+    assert d["composeTest"]["to"] == "rashadfambro@gmail.com" and d["composeTest"]["subject"].startswith("[TEST to a@example.com]")
+    assert "You can only send from" in e["badFrom"] and "Add who the email is to" in e["noTo"] and "does not look right" in e["badTo"] and "Switch Data to Live" in e["saveTest"]
     assert d["finHeader"][-2:] == ["Product", "Repeats"] and e["finDelWrong"] and d["finDel"] is True and d["finCount"] == 2
     assert d["triggers"] == ["dailyBrief"] and d["log"][:2] == ["setup", "lead:status"]
     brief = d["mails"][0]

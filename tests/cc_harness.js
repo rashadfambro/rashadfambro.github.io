@@ -19,7 +19,7 @@ const userProps = {};
 const triggers = [];
 function mkDraft(id, to, subject) {
   const d = { gone: false, sent: null, upd: null, getId: () => id,
-    getMessage: () => ({ getTo: () => to, getCc: () => '', getBcc: () => '', getSubject: () => (d.upd ? d.upd.subject : subject), getPlainBody: () => 'Hello ' + id, getDate: () => new Date('2026-11-16T17:00:00Z') }),
+    getMessage: () => ({ getTo: () => (d.upd ? d.upd.to : to), getFrom: () => 'Rashad Fambro <rashadfambro@gmail.com>', getCc: () => (d.upd ? d.upd.o.cc : ''), getBcc: () => (d.upd ? d.upd.o.bcc : ''), getSubject: () => (d.upd ? d.upd.subject : subject), getPlainBody: () => (d.upd ? d.upd.body : 'Hello ' + id), getDate: () => new Date('2026-11-16T17:00:00Z') }),
     update: (t, s2, b, o) => { d.upd = { to: t, subject: s2, body: b, o }; return d; },
     send: () => { d.gone = true; d.sent = true; out.draftSends = (out.draftSends || []).concat([{ id, to, subject: d.upd ? d.upd.subject : subject, upd: d.upd }]); return { getSubject: () => (d.upd ? d.upd.subject : subject) }; },
     deleteDraft: () => { d.gone = true; out.discarded = id; } };
@@ -38,13 +38,13 @@ const ctx = {
   UrlFetchApp: { fetch: (url, opts) => { out.fetches.push({ url, payload: JSON.parse(opts.payload) }); return { getContentText: () => '{"ok":true,"key":"RFL-20261220-AAAAAA"}', getResponseCode: () => 200 }; } },
   CalendarApp: { getDefaultCalendar: () => ({ getEvents: () => [{ getTitle: () => 'Free audit: Glow Studio', getStartTime: () => new Date('2026-11-20T18:00:00Z'), getEndTime: () => new Date('2026-11-20T18:30:00Z'), getLocation: () => 'Meet' }] }) },
   GmailApp: { search: () => INBOX.map(([from, subject], i) => ({ getId: () => 'T' + i, getMessageCount: () => 1, getMessages: () => [{ getFrom: () => from, getSubject: () => subject, getDate: () => new Date('2026-11-16T15:00:00Z') }] })),
-    getMessagesForThreads: (ts) => { out.batchCalls = (out.batchCalls || 0) + 1; return ts.map(t => t.getMessages()); }, sendEmail: (to, subject, body, o) => out.mails.push({ to, subject, body, o: o || {}, kind: 'sent' }), createDraft: (to, subject, body, o) => out.mails.push({ to, subject, body, o: o || {}, kind: 'draft' }),
+    getMessagesForThreads: (ts) => { out.batchCalls = (out.batchCalls || 0) + 1; return ts.map(t => t.getMessages()); }, sendEmail: (to, subject, body, o) => out.mails.push({ to, subject, body, o: o || {}, kind: 'sent' }), createDraft: (to, subject, body, o) => { out.mails.push({ to, subject, body, o: o || {}, kind: 'draft' }); const d = mkDraft('N' + out.mails.length, to, subject); DRAFTS.push(d); return d; }, getAliases: () => ['hello@consulting.example.com'],
     getDrafts: () => DRAFTS.filter(d => !d.gone), getDraft: (id) => DRAFTS.find(d => d.getId() === id && !d.gone) || null },
   Utilities: { formatDate: (d) => new Date(d).toISOString().slice(0, 16).replace('T', ' ') },
   ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: (fn) => { const t = { timeBased() { return t; }, everyDays() { return t; }, atHour() { return t; }, inTimezone() { return t; }, create() { triggers.push(fn); } }; return t; }, getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/CC/exec' }) },
 };
 vm.createContext(ctx);
-vm.runInContext(src + '\n;globalThis.__api = { doGet, getDashboard, getExtras, licenseAction, setLeadStatus, addRequest, addFinance, setTheme, dailyBrief, setupCommandCenter, saveContact, addNote, addProspect, emailContact, startTrial, sendDraft, discardDraft, requestLeadSearch, saveSettings, deleteFinance };', ctx);
+vm.runInContext(src + '\n;globalThis.__api = { doGet, getDashboard, getExtras, licenseAction, setLeadStatus, addRequest, addFinance, setTheme, dailyBrief, setupCommandCenter, saveContact, addNote, addProspect, emailContact, startTrial, sendDraft, saveDraft, composeEmail, discardDraft, requestLeadSearch, saveSettings, deleteFinance };', ctx);
 const A = ctx.__api;
 const tryIt = (name, f) => { try { return f(); } catch (e) { out.errors[name] = e.message; return null; } };
 
@@ -133,6 +133,26 @@ A.sendDraft('D3', { subject: 'Edited subject', body: 'Edited', cc: 'partner@exam
 tryIt('draftTest', () => A.sendDraft('D2', null, 'test'));
 tryIt('draftGone', () => A.sendDraft('D1', null, 'live'));
 A.discardDraft('D2');
+// new emails to anyone, saved drafts, From and To edits
+const fromSent = A.getExtras('live');
+out.fromList = fromSent.from;
+out.composeDraft = A.composeEmail({ to: 'new.owner@example.com', subject: 'Bright Dental + Rashad Fambro Consulting: Idea', body: 'Hi Sam', from: 'hello@consulting.example.com' }, 'draft', 'live');
+out.composeDraftMail = out.mails[out.mails.length - 1];
+out.draftsAfterCompose = A.getExtras('live').drafts.map(d => d.id);
+A.saveDraft(out.composeDraft.id, { to: 'sam@example.com', subject: 'Better subject', body: 'Hi Sam, edited', cc: 'c@example.com', from: 'rashadfambro@gmail.com' }, 'live');
+out.savedDraft = DRAFTS.find(d => d.getId() === out.composeDraft.id).upd;
+out.savedListed = A.getExtras('live').drafts.filter(d => d.id === out.composeDraft.id).map(d => [d.to, d.subject, d.cc]);
+A.sendDraft(out.composeDraft.id, { to: 'lee@example.com', subject: 'Final', body: 'Hi Lee', from: 'hello@consulting.example.com' }, 'live');
+out.sentEdited = out.draftSends[out.draftSends.length - 1].upd;
+A.composeEmail({ to: 'a@example.com, b@example.com', cc: 'c@example.com', subject: 'Hello', body: 'Hi both' }, 'send', 'live');
+out.composeSend = out.mails[out.mails.length - 1];
+A.composeEmail({ to: 'a@example.com', subject: 'Hello', body: 'Hi' }, 'send', 'test');
+out.composeTest = out.mails[out.mails.length - 1]; A.getExtras('live');   // each Apps Script call starts fresh; reset the simulated environment
+tryIt('badFrom', () => A.composeEmail({ to: 'a@example.com', subject: 'x', body: 'y', from: 'ceo@other.example.com' }, 'send', 'live'));
+tryIt('noTo', () => A.composeEmail({ to: '', subject: 'x', body: 'y' }, 'draft', 'live'));
+tryIt('badTo', () => A.composeEmail({ to: 'not an email', subject: 'x', body: 'y' }, 'draft', 'live'));
+tryIt('saveTest', () => A.saveDraft('D3', { subject: 'x' }, 'test'));
+A.getDashboard('live');   // each Apps Script call starts fresh; reset the simulated environment
 // lead search request
 out.search = A.requestLeadSearch({ industry: 'Cleaning companies', place: 'Tampa, FL', count: 30, signal: 'call to book only' });
 out.searchRow = sheets.Requests.rows[sheets.Requests.rows.length - 1].slice(2, 7);
@@ -150,7 +170,7 @@ out.finDel = A.deleteFinance(fr.length, 'Claude plan', -100); out.finCount = she
 // Stranger
 USER = 'someone@example.com';
 out.strangerPage = A.doGet().html;
-for (const [n, f] of Object.entries({ sendDraft: () => A.sendDraft('D3', null, 'live'), discardDraft: () => A.discardDraft('D3'), requestLeadSearch: () => A.requestLeadSearch({ industry: 'x' }), saveSettings: () => A.saveSettings({ theme: 'dark' }), deleteFinance: () => A.deleteFinance(2, 'x', 1), getExtras: () => A.getExtras(), saveContact: () => A.saveContact('prospect', { row: 2, email: 'lee@example.com' }, { Status: 'Won' }), addNote: () => A.addNote('prospect', { row: 2 }, 'x'), addProspect: () => A.addProspect({ Business: 'X' }), emailContact: () => A.emailContact('prospect', { row: 2 }, 'a', 'b', 'send'), startTrial: () => A.startTrial('prospect', { row: 2 }, 'x'), getDashboard: () => A.getDashboard(), licenseAction: () => A.licenseAction('pause', 'RFL-20261220-AAAAAA'), setLeadStatus: () => A.setLeadStatus(2, 'Won'), addRequest: () => A.addRequest('qa-engineer', 'Normal', '', 'x'), addFinance: () => A.addFinance({ amount: 5 }), setTheme: () => A.setTheme('dark') }))
+for (const [n, f] of Object.entries({ composeEmail: () => A.composeEmail({ to: 'a@example.com', subject: 'x', body: 'y' }, 'send', 'live'), saveDraft: () => A.saveDraft('D3', { subject: 'x' }, 'live'), sendDraft: () => A.sendDraft('D3', null, 'live'), discardDraft: () => A.discardDraft('D3'), requestLeadSearch: () => A.requestLeadSearch({ industry: 'x' }), saveSettings: () => A.saveSettings({ theme: 'dark' }), deleteFinance: () => A.deleteFinance(2, 'x', 1), getExtras: () => A.getExtras(), saveContact: () => A.saveContact('prospect', { row: 2, email: 'lee@example.com' }, { Status: 'Won' }), addNote: () => A.addNote('prospect', { row: 2 }, 'x'), addProspect: () => A.addProspect({ Business: 'X' }), emailContact: () => A.emailContact('prospect', { row: 2 }, 'a', 'b', 'send'), startTrial: () => A.startTrial('prospect', { row: 2 }, 'x'), getDashboard: () => A.getDashboard(), licenseAction: () => A.licenseAction('pause', 'RFL-20261220-AAAAAA'), setLeadStatus: () => A.setLeadStatus(2, 'Won'), addRequest: () => A.addRequest('qa-engineer', 'Normal', '', 'x'), addFinance: () => A.addFinance({ amount: 5 }), setTheme: () => A.setTheme('dark') }))
   tryIt('stranger:' + n, f);
 out.fetchesAfterStranger = out.fetches.length;
 console.log(JSON.stringify(out));

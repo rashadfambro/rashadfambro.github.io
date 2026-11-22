@@ -119,7 +119,7 @@ function getExtras(env, days) {
   guard_(); setEnv_(env);
   const data = { leads: values_('Leads'), prospects: values_('Prospects'), licenses: values_('Licenses'), orders: values_('Orders', 300) };
   const c = contacts_(data);
-  return { calendar: calendar_(), inbox: inbox_(c, days), drafts: drafts_(c) };
+  return { calendar: calendar_(), inbox: inbox_(c, days), drafts: drafts_(c), from: fromAddresses_() };
 }
 
 /* ======================= settings ======================= */
@@ -431,14 +431,70 @@ function deleteFinance(row, description, amount) {
 
 /** Gmail drafts addressed to your leads, prospects or clients (cold emails and follow-ups). Personal drafts stay out. */
 function drafts_(contacts) {
+  const mine = myDrafts_();
   try {
     return GmailApp.getDrafts().slice(0, 150).map(d => {
       const m = d.getMessage(), to = String(m.getTo() || '');
       const addrs = to.split(',').map(a => String((a.match(/<([^>]+)>/) || [])[1] || a).trim().toLowerCase()).filter(Boolean);
-      if (!addrs.some(a => contacts[a])) return null;
-      return { id: d.getId(), to: to, emails: addrs, cc: m.getCc(), bcc: m.getBcc(), subject: m.getSubject(), body: String(m.getPlainBody() || '').slice(0, 6000), date: m.getDate().toISOString() };
+      if (!addrs.some(a => contacts[a]) && !mine[d.getId()]) return null;
+      return { id: d.getId(), to: to, emails: addrs, from: String(m.getFrom() || ''), cc: m.getCc(), bcc: m.getBcc(), subject: m.getSubject(), body: String(m.getPlainBody() || '').slice(0, 6000), date: m.getDate().toISOString() };
     }).filter(Boolean);
   } catch (e) { return []; }
+}
+
+/** Drafts written in the Command Center are listed even when they go to someone who isn't a lead or prospect yet. */
+function myDrafts_() { try { return JSON.parse(PropertiesService.getUserProperties().getProperty('ccDrafts') || '{}') || {}; } catch (e) { return {}; } }
+function rememberDraft_(id) { const m = myDrafts_(); m[id] = Date.now(); const keep = Object.keys(m).sort((a, b) => m[b] - m[a]).slice(0, 200), out = {}; keep.forEach(k => { out[k] = m[k]; }); PropertiesService.getUserProperties().setProperty('ccDrafts', JSON.stringify(out)); }
+
+/** Addresses you can send from: your Google account plus any "Send mail as" addresses set up in Gmail. */
+function fromAddresses_() {
+  const me = String(Session.getActiveUser().getEmail() || CC.OWNER_EMAIL).toLowerCase();
+  let aliases = []; try { aliases = GmailApp.getAliases() || []; } catch (e) {}
+  return [me].concat(aliases.map(a => String(a).toLowerCase())).filter((a, i, all) => a && all.indexOf(a) === i);
+}
+function pickFrom_(from) { from = String(from || '').trim().toLowerCase(); if (!from) return ''; const ok = fromAddresses_(); if (ok.indexOf(from) < 0) throw new Error('You can only send from ' + ok.join(' or ')); return from === ok[0] ? '' : from; }
+function emailList_(v, need) { const l = String(v || '').split(/[,;\s]+/).filter(Boolean).map(cleanEmail_); if (need && !l.length) throw new Error('Add who the email is to'); if (l.length > 20) throw new Error('Twenty addresses at most'); return l.join(','); }
+
+/** Mark every lead or prospect at these addresses as Contacted and add a note. */
+function noteSent_(addrs, text) {
+  ['prospect', 'lead'].forEach(kind => addrs.forEach(a => { try { const x = locate_(kind, { email: a }); const st = String(x.sh.getRange(x.row, x.h.Status).getValue() || 'New'); if ((CC.RANK[st] || 0) < 1) x.sh.getRange(x.row, x.h.Status).setValue('Contacted'); note2_(x, text); } catch (e) {} }));
+}
+
+/** A new email to anyone (prospect or not): mode 'send' sends now, 'draft' saves it to Gmail Drafts and lists it in the Emails tab.
+ *  In test data, mail goes to you instead, marked [TEST to ...]. */
+function composeEmail(msg, mode, env) {
+  guard_(); setEnv_(env); msg = msg || {};
+  let to = emailList_(msg.to, true); const cc = emailList_(msg.cc), bcc = emailList_(msg.bcc), from = pickFrom_(msg.from);
+  let subject = plain_(msg.subject).replace(/\s+/g, ' ').trim(); const body = plain_(msg.body).trim();
+  if (!subject || !body) throw new Error('Write a subject and a message');
+  const addrs = to.split(',');
+  const o = { name: 'Rashad Fambro' }; if (from) o.from = from;
+  if (ENV_ === 'test') { subject = '[TEST to ' + to + (cc ? ' cc ' + cc : '') + (bcc ? ' bcc ' + bcc : '') + '] ' + subject; to = CC.OWNER_EMAIL; }
+  else { if (cc) o.cc = cc; if (bcc) o.bcc = bcc; }
+  if (mode === 'send') { GmailApp.sendEmail(to, subject, body, o); if (ENV_ !== 'test') noteSent_(addrs, 'emailed: ' + subject); log_('email:send', to, subject); return { ok: true, mode: 'send' }; }
+  const d = GmailApp.createDraft(to, subject, body, o); if (d && d.getId) rememberDraft_(d.getId());
+  log_('email:draft', to, subject);
+  return { ok: true, mode: 'draft', id: d && d.getId ? d.getId() : '' };
+}
+
+/** Save changes to a draft without sending it (to, from, cc, bcc, subject, message). */
+function saveDraft(id, edits, env) {
+  guard_(); setEnv_(env);
+  if (ENV_ === 'test') throw new Error('Drafts are real Gmail drafts. Switch Data to Live in Settings to change them.');
+  const d = GmailApp.getDraft(String(id || '')); if (!d) throw new Error('That draft no longer exists. Refresh and try again.');
+  updateDraft_(d, edits || {}); rememberDraft_(d.getId());
+  log_('draft:save', d.getMessage().getTo(), d.getMessage().getSubject());
+  return { ok: true };
+}
+function updateDraft_(d, e) {
+  const m = d.getMessage();
+  const to = e.to != null ? emailList_(e.to, true) : m.getTo();
+  const o = { cc: emailList_(e.cc != null ? e.cc : m.getCc()), bcc: emailList_(e.bcc != null ? e.bcc : m.getBcc()) };
+  const from = pickFrom_(e.from); if (from) o.from = from;
+  const subject = plain_(e.subject != null ? e.subject : m.getSubject()).replace(/\s+/g, ' ').trim(), body = plain_(e.body != null ? e.body : m.getPlainBody());
+  if (!subject || !String(body).trim()) throw new Error('Write a subject and a message');
+  d.update(to, subject, body, o);
+  return to;
 }
 
 /** Send one draft. With edits, the subject/body/cc/bcc are updated first. Marks the matching prospect Contacted and notes it. */
@@ -446,17 +502,13 @@ function sendDraft(id, edits, env) {
   guard_(); setEnv_(env);
   if (ENV_ === 'test') throw new Error('Drafts are real Gmail drafts. Switch Data to Live in Settings to send them.');
   const d = GmailApp.getDraft(String(id || '')); if (!d) throw new Error('That draft no longer exists. Refresh and try again.');
-  const m = d.getMessage(), to = m.getTo();
-  if (edits && (edits.subject || edits.body)) {
-    const list_ = (v) => String(v || '').split(/[,;\s]+/).filter(Boolean).map(cleanEmail_).join(',');
-    const o = { cc: list_(edits.cc), bcc: list_(edits.bcc) };
-    d.update(to, plain_(edits.subject || m.getSubject()).replace(/\s+/g, ' ').trim(), plain_(edits.body || m.getPlainBody()), o);
-  }
+  let to = d.getMessage().getTo();
+  if (edits) to = updateDraft_(d, edits);
   const sent = d.send();
   const subject = sent.getSubject();
   // note it on every matching lead or prospect
   const addrs = String(to).split(',').map(a => String((a.match(/<([^>]+)>/) || [])[1] || a).trim().toLowerCase());
-  ['prospect', 'lead'].forEach(kind => addrs.forEach(a => { try { const x = locate_(kind, { email: a }); const st = String(x.sh.getRange(x.row, x.h.Status).getValue() || 'New'); if ((CC.RANK[st] || 0) < 1) x.sh.getRange(x.row, x.h.Status).setValue('Contacted'); note2_(x, 'emailed (draft sent): ' + subject); } catch (e) {} }));
+  noteSent_(addrs, 'emailed (draft sent): ' + subject);
   log_('draft:send', to, subject);
   return { ok: true };
 }
