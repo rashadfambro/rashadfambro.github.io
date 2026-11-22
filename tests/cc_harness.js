@@ -18,8 +18,8 @@ const props = { LEADS_SHEET_ID: 'SHEET1', LEAD_ENGINE_URL: 'https://script.googl
 const userProps = {};
 const triggers = [];
 function mkDraft(id, to, subject) {
-  const d = { gone: false, sent: null, upd: null, getId: () => id,
-    getMessage: () => ({ getTo: () => (d.upd ? d.upd.to : to), getFrom: () => 'Rashad Fambro <rashadfambro@gmail.com>', getCc: () => (d.upd ? d.upd.o.cc : ''), getBcc: () => (d.upd ? d.upd.o.bcc : ''), getSubject: () => (d.upd ? d.upd.subject : subject), getPlainBody: () => (d.upd ? d.upd.body : 'Hello ' + id), getDate: () => new Date('2026-11-16T17:00:00Z') }),
+  const d = { gone: false, sent: null, upd: null, getId: () => id, getMessageId: () => 'M' + id + (d.upd ? 'u' : ''),
+    getMessage: () => ({ getId: () => d.getMessageId(), getTo: () => (d.upd ? d.upd.to : to), getFrom: () => 'Rashad Fambro <rashadfambro@gmail.com>', getCc: () => (d.upd ? d.upd.o.cc : ''), getBcc: () => (d.upd ? d.upd.o.bcc : ''), getSubject: () => (d.upd ? d.upd.subject : subject), getPlainBody: () => (d.upd ? d.upd.body : 'Hello ' + id), getDate: () => new Date('2026-11-16T17:00:00Z') }),
     update: (t, s2, b, o) => { d.upd = { to: t, subject: s2, body: b, o }; return d; },
     send: () => { d.gone = true; d.sent = true; out.draftSends = (out.draftSends || []).concat([{ id, to, subject: d.upd ? d.upd.subject : subject, upd: d.upd }]); return { getSubject: () => (d.upd ? d.upd.subject : subject) }; },
     deleteDraft: () => { d.gone = true; out.discarded = id; } };
@@ -29,7 +29,9 @@ const DRAFTS = [mkDraft('D1', 'Lee Park <lee@example.com>', 'Sunrise Apartments 
 const INBOX = [['Family <family@example.com>', 'Dinner Sunday?'], ['Bank <alerts@example.com>', 'Your statement is ready'], ['Calendly <no-reply@example.com>', 'New Event: Glow Studio'],
   ['Ana Ruiz <ana@example.com>', 'Re: Quick idea'], ['Lead Engine <rashadfambro@gmail.com>', '[Lead] Glow Studio (score 72)'], ['Shop <deals@example.com>', 'Your order has shipped'], ['Square <noreply@messaging.squareup.com>', 'You received $250.00'], ['Square <noreply@messaging.squareup.com>', 'Your point of sale is waiting'], ['PayPal <service@paypal.com>', 'Your October account statement is available']];
 function xfo(m) { if (m == null) throw new Error('Argument cannot be null: mode'); return this; }   // same check as Google
+const QUOTA = { gone: false }, CACHE = {};
 const ctx = {
+  CacheService: { getUserCache: () => ({ get: (k) => (k in CACHE ? CACHE[k] : null), put: (k, v) => { CACHE[k] = v; }, removeAll: (ks) => ks.forEach(k => { delete CACHE[k]; }) }) },
   console, JSON, Math, Number, String, Object, Array, RegExp, Error, Date,
   Session: { getActiveUser: () => ({ getEmail: () => USER }) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null }), getUserProperties: () => ({ getProperty: (k) => userProps[k] || null, setProperty: (k, v) => { userProps[k] = v; } }) },
@@ -39,7 +41,7 @@ const ctx = {
   CalendarApp: { getDefaultCalendar: () => ({ getEvents: () => [{ getTitle: () => 'Free audit: Glow Studio', getStartTime: () => new Date('2026-11-20T18:00:00Z'), getEndTime: () => new Date('2026-11-20T18:30:00Z'), getLocation: () => 'Meet' }] }) },
   GmailApp: { search: () => INBOX.map(([from, subject], i) => ({ getId: () => 'T' + i, getMessageCount: () => 1, getMessages: () => [{ getFrom: () => from, getSubject: () => subject, getDate: () => new Date('2026-11-16T15:00:00Z') }] })),
     getMessagesForThreads: (ts) => { out.batchCalls = (out.batchCalls || 0) + 1; return ts.map(t => t.getMessages()); }, sendEmail: (to, subject, body, o) => out.mails.push({ to, subject, body, o: o || {}, kind: 'sent' }), createDraft: (to, subject, body, o) => { out.mails.push({ to, subject, body, o: o || {}, kind: 'draft' }); const d = mkDraft('N' + out.mails.length, to, subject); DRAFTS.push(d); return d; }, getAliases: () => ['hello@consulting.example.com'],
-    getDrafts: () => DRAFTS.filter(d => !d.gone), getDraft: (id) => DRAFTS.find(d => d.getId() === id && !d.gone) || null },
+    getDrafts: () => DRAFTS.filter(d => !d.gone), getDraftMessages: () => { out.draftMsgCalls = (out.draftMsgCalls || 0) + 1; if (QUOTA.gone) throw new Error('Service invoked too many times for one day: gmail.'); return DRAFTS.filter(d => !d.gone).map(d => d.getMessage()); }, getDraft: (id) => DRAFTS.find(d => d.getId() === id && !d.gone) || null },
   Utilities: { formatDate: (d) => new Date(d).toISOString().slice(0, 16).replace('T', ' ') },
   ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: (fn) => { const t = { timeBased() { return t; }, everyDays() { return t; }, atHour() { return t; }, inTimezone() { return t; }, create() { triggers.push(fn); } }; return t; }, getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/CC/exec' }) },
 };
@@ -153,6 +155,14 @@ tryIt('noTo', () => A.composeEmail({ to: '', subject: 'x', body: 'y' }, 'draft',
 tryIt('badTo', () => A.composeEmail({ to: 'not an email', subject: 'x', body: 'y' }, 'draft', 'live'));
 tryIt('saveTest', () => A.saveDraft('D3', { subject: 'x' }, 'test'));
 A.getDashboard('live');   // each Apps Script call starts fresh; reset the simulated environment
+// Gmail reads: the extras are cached (writes clear it); the daily-limit error is explained, not hidden
+const before = out.draftMsgCalls; A.getExtras('live'); A.getExtras('live');
+out.cachedCalls = out.draftMsgCalls - before;
+A.getExtras('live', 3, true); out.freshCalls = out.draftMsgCalls - before;
+QUOTA.gone = true; A.discardDraft('NOPE');
+const q = A.getExtras('live', 3, true); out.quota = { drafts: q.drafts, err: q.gmailError || '' };
+A.getExtras('live', 3); out.quotaNotCached = out.draftMsgCalls - before;
+QUOTA.gone = false;
 // lead search request
 out.search = A.requestLeadSearch({ industry: 'Cleaning companies', place: 'Tampa, FL', count: 30, signal: 'call to book only' });
 out.searchRow = sheets.Requests.rows[sheets.Requests.rows.length - 1].slice(2, 7);

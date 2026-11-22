@@ -115,12 +115,20 @@ function getDashboard(env) {
 }
 
 /** The slower parts (Gmail and Calendar), loaded after the dashboard is already on screen. */
-function getExtras(env, days) {
+function getExtras(env, days, fresh) {
   guard_(); setEnv_(env);
+  // Gmail allows a limited number of reads a day, so results are kept for 10 minutes (any send/save/discard clears them).
+  const key = extrasKey_(days), cache = CacheService.getUserCache();
+  if (!fresh) { const hit = cache.get(key); if (hit) { try { return JSON.parse(hit); } catch (e) {} } }
   const data = { leads: values_('Leads'), prospects: values_('Prospects'), licenses: values_('Licenses'), orders: values_('Orders', 300) };
   const c = contacts_(data);
-  return { calendar: calendar_(), inbox: inbox_(c, days), drafts: drafts_(c), from: fromAddresses_() };
+  const out = { calendar: calendar_(), inbox: inbox_(c, days), drafts: drafts_(c), from: fromAddresses_(), at: new Date().toISOString() };
+  if (GMAIL_ERROR_) out.gmailError = GMAIL_ERROR_;
+  const json = JSON.stringify(out); if (json.length < 95000 && !out.gmailError) cache.put(key, json, 600);
+  return out;
 }
+function extrasKey_(days) { return 'extras:' + ENV_ + ':' + ([1, 3, 7, 14].indexOf(Number(days)) >= 0 ? Number(days) : 3); }
+function bustExtras_() { try { const k = []; ['live', 'test'].forEach(e => [1, 3, 7, 14].forEach(d => k.push('extras:' + e + ':' + d))); CacheService.getUserCache().removeAll(k); } catch (e) {} }
 
 /* ======================= settings ======================= */
 const SETTING_DEFAULTS = { theme: 'dark', env: 'live', startTab: 'today', refreshMin: 5, inboxDays: 3, bccMe: false, signature: 'Rashad Fambro\nIT Software Consultant, Rashad Fambro Consulting' };
@@ -225,7 +233,7 @@ function inbox_(contacts, days) {
       out.push({ from: m.getFrom(), subject: m.getSubject(), date: m.getDate().toISOString(), business: true, link: 'https://mail.google.com/mail/u/0/#inbox/' + t.getId() });
     });
     return out.slice(0, 25);
-  } catch (e) { return []; }
+  } catch (e) { gmailTrouble_(e); return []; }
 }
 
 /* ======================= actions ======================= */
@@ -345,7 +353,7 @@ function addProspect(fields, env) {
 /** Email a lead or prospect from your own Gmail: mode 'send' sends now, 'draft' saves it to Gmail Drafts.
  *  In test data, mail goes to you instead, marked [TEST to ...]. Moves New -> Contacted and logs it. */
 function emailContact(kind, ref, subject, body, mode, env, opts) {
-  guard_(); setEnv_(env);
+  guard_(); setEnv_(env); bustExtras_();
   opts = opts || {};
   const list_ = (v) => String(v || '').split(/[,;\s]+/).filter(Boolean).map(cleanEmail_).join(',');
   const cc = list_(opts.cc), bcc = list_(opts.bcc);
@@ -433,16 +441,25 @@ function deleteFinance(row, description, amount) {
 function drafts_(contacts) {
   const mine = myDrafts_();
   try {
-    return GmailApp.getDrafts().slice(0, 150).map(d => { try {
-      const m = d.getMessage(), to = String(m.getTo() || '');
+    // Two Gmail calls in all (draft list + draft messages), not several per draft: Gmail limits reads per day.
+    const idByMsg = {}; GmailApp.getDrafts().slice(0, 150).forEach(d => { idByMsg[d.getMessageId()] = d.getId(); });
+    return GmailApp.getDraftMessages().slice(0, 150).map(m => { try {
+      const id = idByMsg[m.getId()]; if (!id) return null;
+      const to = String(m.getTo() || '');
       const addrs = to.split(',').map(a => String((a.match(/<([^>]+)>/) || [])[1] || a).trim().toLowerCase()).filter(Boolean);
-      if (!addrs.some(a => contacts[a]) && !mine[d.getId()]) return null;
-      return { id: d.getId(), to: to, emails: addrs, from: String(m.getFrom() || ''), cc: m.getCc(), bcc: m.getBcc(), subject: m.getSubject(), body: String(m.getPlainBody() || '').slice(0, 6000), date: m.getDate().toISOString() };
-    } catch (e) { if (!drafts_.err) { drafts_.err = 1; log_('drafts:skip', '', String(e && e.message || e)); } return null; } }).filter(Boolean);   // one odd draft can't hide the rest
-  } catch (e) { log_('drafts:error', '', String(e && e.message || e)); return []; }
+      if (!addrs.some(a => contacts[a]) && !mine[id]) return null;
+      return { id: id, to: to, emails: addrs, from: String(m.getFrom() || ''), cc: m.getCc(), bcc: m.getBcc(), subject: m.getSubject(), body: String(m.getPlainBody() || '').slice(0, 4000), date: m.getDate().toISOString() };
+    } catch (e) { return null; } }).filter(Boolean);   // one odd draft can't hide the rest
+  } catch (e) { gmailTrouble_(e); return []; }
 }
 
 /** Drafts written in the Command Center are listed even when they go to someone who isn't a lead or prospect yet. */
+/** Remember Gmail trouble (such as the daily read limit) once an hour in the Log, and show it in the Emails tab. */
+function gmailTrouble_(e) {
+  const msg = String(e && e.message || e); GMAIL_ERROR_ = /too many times/i.test(msg) ? 'Gmail\'s daily limit for reading mail was reached. Drafts and email will show again tomorrow; sending still works.' : msg;
+  try { const c = CacheService.getUserCache(); if (!c.get('gmailErr')) { c.put('gmailErr', '1', 3600); log_('gmail:error', '', msg); } } catch (x) {}
+}
+let GMAIL_ERROR_ = '';
 function myDrafts_() { try { return JSON.parse(PropertiesService.getUserProperties().getProperty('ccDrafts') || '{}') || {}; } catch (e) { return {}; } }
 function rememberDraft_(id) { const m = myDrafts_(); m[id] = Date.now(); const keep = Object.keys(m).sort((a, b) => m[b] - m[a]).slice(0, 200), out = {}; keep.forEach(k => { out[k] = m[k]; }); PropertiesService.getUserProperties().setProperty('ccDrafts', JSON.stringify(out)); }
 
@@ -463,7 +480,7 @@ function noteSent_(addrs, text) {
 /** A new email to anyone (prospect or not): mode 'send' sends now, 'draft' saves it to Gmail Drafts and lists it in the Emails tab.
  *  In test data, mail goes to you instead, marked [TEST to ...]. */
 function composeEmail(msg, mode, env) {
-  guard_(); setEnv_(env); msg = msg || {};
+  guard_(); setEnv_(env); msg = msg || {}; bustExtras_();
   let to = emailList_(msg.to, true); const cc = emailList_(msg.cc), bcc = emailList_(msg.bcc), from = pickFrom_(msg.from);
   let subject = plain_(msg.subject).replace(/\s+/g, ' ').trim(); const body = plain_(msg.body).trim();
   if (!subject || !body) throw new Error('Write a subject and a message');
@@ -479,7 +496,7 @@ function composeEmail(msg, mode, env) {
 
 /** Save changes to a draft without sending it (to, from, cc, bcc, subject, message). */
 function saveDraft(id, edits, env) {
-  guard_(); setEnv_(env);
+  guard_(); setEnv_(env); bustExtras_();
   if (ENV_ === 'test') throw new Error('Drafts are real Gmail drafts. Switch Data to Live in Settings to change them.');
   const d = GmailApp.getDraft(String(id || '')); if (!d) throw new Error('That draft no longer exists. Refresh and try again.');
   updateDraft_(d, edits || {}); rememberDraft_(d.getId());
@@ -499,7 +516,7 @@ function updateDraft_(d, e) {
 
 /** Send one draft. With edits, the subject/body/cc/bcc are updated first. Marks the matching prospect Contacted and notes it. */
 function sendDraft(id, edits, env) {
-  guard_(); setEnv_(env);
+  guard_(); setEnv_(env); bustExtras_();
   if (ENV_ === 'test') throw new Error('Drafts are real Gmail drafts. Switch Data to Live in Settings to send them.');
   const d = GmailApp.getDraft(String(id || '')); if (!d) throw new Error('That draft no longer exists. Refresh and try again.');
   let to = d.getMessage().getTo();
@@ -515,7 +532,7 @@ function sendDraft(id, edits, env) {
 
 /** Delete a draft you don't want to send. */
 function discardDraft(id) {
-  guard_();
+  guard_(); bustExtras_();
   const d = GmailApp.getDraft(String(id || '')); if (!d) return true;
   const m = d.getMessage(); log_('draft:discard', m.getTo(), m.getSubject());
   d.deleteDraft();

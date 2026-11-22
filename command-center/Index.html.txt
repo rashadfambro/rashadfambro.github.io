@@ -37,6 +37,7 @@ textarea{min-height:90px;width:100%}
 .col{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:8px;min-height:120px}.col h3{font-size:.85rem;margin:2px 4px 8px;display:flex;justify-content:space-between}
 .col.over{outline:2px dashed var(--accent)}
 .pc{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:8px 10px;margin-bottom:8px;cursor:pointer;font-size:.85rem;width:100%;text-align:left;color:var(--ink);font-family:inherit}
+[hidden]{display:none!important}
 .pc{box-sizing:border-box;min-width:0;max-width:100%;overflow:hidden;white-space:normal;overflow-wrap:anywhere;word-break:break-word;display:block}.pc span{overflow-wrap:anywhere}.col{min-width:0}.pc .nx{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .pc.lead{border-left-color:var(--mint)}.pc b{display:block;font-size:.92rem}.pc .muted{font-size:.78rem}.pc:focus-visible{outline:2px solid var(--accent)}
 .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin:6px 0 12px}
@@ -101,14 +102,14 @@ ENV = S.env === "test" ? "test" : "live"; applyTheme(S.theme); applyEnv();
 function remember(){ try { localStorage.setItem("cc-settings", JSON.stringify(S)); } catch(_) {} }
 function schedule(){ clearInterval(timer); if (Number(S.refreshMin) > 0) timer = setInterval(() => { if ($("#drawer").hidden) load(); }, Number(S.refreshMin) * 60000); }
 
-function load(){ $("#updated").textContent = "Loading…"; const slow = setTimeout(() => { if (!D) $("#main").innerHTML = '<div class="card">Still loading. Google can be slow for a moment. <button class="btn" type="button" id="retry">Try again</button></div>'; }, 15000);
+function load(fresh){ $("#updated").textContent = "Loading…"; const slow = setTimeout(() => { if (!D) $("#main").innerHTML = '<div class="card">Still loading. Google can be slow for a moment. <button class="btn" type="button" id="retry">Try again</button></div>'; }, 15000);
   call("getDashboard", ENV).then(d => { clearTimeout(slow);
     if (d.settings && !load.got) { load.got = true; S = Object.assign({}, DEF_SETTINGS, S, d.settings); ENV = S.env === "test" ? "test" : "live"; applyTheme(S.theme); applyEnv(); remember(); schedule(); if (!tab) tab = S.startTab || "today"; if (d.env !== (ENV === "test" ? "test" : "live")) { load(); return; } }
     if (!tab) tab = S.startTab || "today";
     const keep = D && D.env === d.env ? {calendar: D.calendar, inbox: D.inbox, drafts: D.drafts} : {calendar: null, inbox: null, drafts: null};
     D = Object.assign({}, d, keep);
     $("#updated").textContent = "Updated " + when(d.generated) + (ENV === "test" ? " · TEST DATA" : ""); render(); if (OPEN && OPEN.kind) openContact(OPEN.kind, OPEN.row, OPEN.email, true, OPEN.business);
-    call("getExtras", ENV, S.inboxDays).then(x => { if (!D) return; D.calendar = x.calendar || []; D.inbox = x.inbox || []; D.drafts = x.drafts || []; D.extrasError = ""; D.from = x.from && x.from.length ? x.from : D.from; if (["today","emails","pipeline"].indexOf(tab) >= 0) { render(); if (OPEN && OPEN.kind) openContact(OPEN.kind, OPEN.row, OPEN.email, true, OPEN.business); } })
+    call("getExtras", ENV, S.inboxDays, !!fresh).then(x => { if (!D) return; D.calendar = x.calendar || []; D.inbox = x.inbox || []; D.drafts = x.drafts || []; D.extrasError = x.gmailError || ""; D.from = x.from && x.from.length ? x.from : D.from; if (["today","emails","pipeline"].indexOf(tab) >= 0) { render(); if (OPEN && OPEN.kind) openContact(OPEN.kind, OPEN.row, OPEN.email, true, OPEN.business); } })
       .catch(err => { if (!D) return; D.extrasError = String(err && err.message || err); D.calendar = D.calendar || []; D.inbox = D.inbox || []; D.drafts = D.drafts || []; if (tab === "today" || tab === "emails") render(); });
   }).catch(e => { clearTimeout(slow); $("#main").innerHTML = `<div class="card">Could not load: ${esc(e)} <button class="btn" type="button" id="retry">Try again</button></div>`; $("#updated").textContent = "Not loaded"; }); }
 function tabsHTML(){ $("#tabs").innerHTML = TABS.map(([id,l]) => `<button role="tab" type="button" data-tab="${id}" aria-selected="${id===tab}">${esc(l)}${id==="today"&&D?` (${D.summary.alerts.length})`:""}${id==="emails"&&D&&D.drafts?` (${D.drafts.length})`:""}</button>`).join(""); }
@@ -190,7 +191,7 @@ const VIEWS = {
     const who = (d) => { const c = cs.find(x => x.email && d.emails.indexOf(x.email.toLowerCase()) >= 0); return c ? `<button type="button" class="linkish" data-open="${c.kind}" data-row="${esc(c.row)}" data-email="${esc(c.email)}" data-biz="${esc(c.business)}">${esc(c.business)}</button><br>` : ""; };
     return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2>Drafts Ready to Send</h2><button class="btn primary" type="button" id="newMail">New email</button></div><p class="muted">Cold emails and follow-ups in your Gmail Drafts that are addressed to your leads, prospects or clients. Drafts you start here are listed too. Check the From and To addresses, edit and save, then send. Each draft also appears on that prospect's card.</p>
       <div class="toolbar"><label>Search drafts<input id="eq" type="search" value="${esc(E.q)}" placeholder="Business, email, subject…"></label></div>
-      ${D.extrasError?`<p class="card">Gmail could not be read just now: ${esc(D.extrasError)} <button class="btn" type="button" id="retry">Try again</button></p>`:""}${D.drafts===null?'<p class="muted">Loading drafts…</p>':table([["To",d=>who(d)+`<span class="addr">${esc(d.to)}</span>${d.cc?`<br><span class="muted">Cc ${esc(d.cc)}</span>`:""}${d.bcc?`<br><span class="muted">Bcc ${esc(d.bcc)}</span>`:""}`],["Subject",d=>esc(d.subject)],["Created",d=>esc(day(d.date))],["",d=>`<button class="btn" type="button" data-draft="${esc(d.id)}" data-dact="edit">Preview / edit</button><button class="btn primary" type="button" data-draft="${esc(d.id)}" data-dact="send">Send</button><button class="btn" type="button" data-draft="${esc(d.id)}" data-dact="discard">Discard</button>`]], ds, "No business drafts right now.")}
+      ${D.extrasError?`<p class="card">${esc(D.extrasError)} <button class="btn" type="button" id="retry">Try again</button></p>`:""}${D.drafts===null?'<p class="muted">Loading drafts…</p>':table([["To",d=>who(d)+`<span class="addr">${esc(d.to)}</span>${d.cc?`<br><span class="muted">Cc ${esc(d.cc)}</span>`:""}${d.bcc?`<br><span class="muted">Bcc ${esc(d.bcc)}</span>`:""}`],["Subject",d=>esc(d.subject)],["Created",d=>esc(day(d.date))],["",d=>`<button class="btn" type="button" data-draft="${esc(d.id)}" data-dact="edit">Preview / edit</button><button class="btn primary" type="button" data-draft="${esc(d.id)}" data-dact="send">Send</button><button class="btn" type="button" data-draft="${esc(d.id)}" data-dact="discard">Discard</button>`]], ds, "No business drafts right now.")}
       <h2>Business Inbox (Unread, Last ${esc(S.inboxDays)} Days)</h2>${inboxTable()}`; },
   clients(){ const act=(k,a,l)=>`<button class="btn" type="button" data-act="${a}" data-key="${esc(k)}">${l}</button>`;
     return `<p class="muted">Actions run through the lead engine, so clients get the same emails as always. Every action is logged.</p>
@@ -363,7 +364,7 @@ function rerender(id){ const el = $("#"+id), pos = el && el.selectionStart; rend
 /* ---------- events ---------- */
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-tab]"); if (t) { tab = t.dataset.tab; render(); return; }
-  if (e.target.id === "retry") { load(); return; }
+  if (e.target.id === "retry") { load(true); return; }
   const o = e.target.closest("[data-open]"); if (o) { openContact(o.dataset.open, o.dataset.row, o.dataset.email, false, o.dataset.biz); return; }
   if (e.target.closest("#addP")) { addProspectForm(); return; }
   if (e.target.closest("#newMail")) { composer(); return; }
@@ -387,7 +388,7 @@ document.addEventListener("click", e => {
     if (!confirm(labels[a.dataset.act] + "?")) return;
     a.disabled = true; call("licenseAction", a.dataset.act, a.dataset.key, ENV).then(() => { toast("Done"); load(); }).catch(err => { a.disabled=false; toast("Failed: " + err); }); }
 });
-$("#refresh").addEventListener("click", load);
+$("#refresh").addEventListener("click", () => load(true));
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("#drawer").hidden) { $("#drawer").hidden = true; OPEN = null; } });
 document.addEventListener("input", e => { const id = e.target.id;
   if (id === "pq") { P.q = e.target.value.trim().toLowerCase(); rerender(id); }

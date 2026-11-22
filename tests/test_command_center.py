@@ -132,6 +132,7 @@ def test_CC03_page_renders_and_wires_actions(make_page, tmp_path):
     f = tmp_path / "cc.html"; f.write_text(html)
     w = make_page(width=1280); pg = w.page
     pg.goto(f.as_uri()); pg.wait_for_selector(".kpi"); pg.wait_for_selector("text=Audit: Glow Studio")
+    assert pg.is_hidden("#envPill")                                   # the "Test data" tag only shows for test data
     assert "440" in pg.inner_text("main") and "Today (1)" in pg.inner_text("#tabs") and "Emails (2)" in pg.inner_text("#tabs")
     for t, expect in [("pipeline", "Glow Studio"), ("emails", "Drafts Ready to Send"), ("clients", "Record payment"), ("finance", "Itemized"), ("agents", "Send to agent team"), ("log", "setup"), ("settings", "Email signature")]:
         pg.click(f'[data-tab="{t}"]'); pg.wait_for_timeout(50)
@@ -355,6 +356,9 @@ def test_CC04_server_functions_owner_and_stranger():
     assert d["composeSend"]["to"] == "a@example.com,b@example.com" and d["composeSend"]["o"]["cc"] == "c@example.com" and d["composeSend"]["kind"] == "sent"
     assert d["composeTest"]["to"] == "rashadfambro@gmail.com" and d["composeTest"]["subject"].startswith("[TEST to a@example.com]")
     assert "You can only send from" in e["badFrom"] and "Add who the email is to" in e["noTo"] and "does not look right" in e["badTo"] and "Switch Data to Live" in e["saveTest"]
+    # Gmail reads: cached for 10 minutes (one read for two loads), a manual refresh reads again; the daily limit is explained
+    assert d["cachedCalls"] == 1 and d["freshCalls"] == 2 and d["quotaNotCached"] == 4
+    assert d["quota"]["drafts"] == [] and "daily limit" in d["quota"]["err"]
     assert d["finHeader"][-2:] == ["Product", "Repeats"] and e["finDelWrong"] and d["finDel"] is True and d["finCount"] == 2
     assert d["triggers"] == ["dailyBrief"] and d["log"][:2] == ["setup", "lead:status"]
     brief = d["mails"][0]
