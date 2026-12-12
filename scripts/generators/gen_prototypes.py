@@ -83,7 +83,8 @@ function remindOnce(key,html){try{const k="proto-remind-"+key+"-"+new Date().toI
  o.innerHTML=`<div class="card" role="dialog" aria-modal="true" aria-labelledby="trH" style="max-width:480px">${html}<div class="row"><a class="btn" href="../index.html#pricing">Choose a plan</a><button class="btn alt" type="button" id="trClose">Remind me tomorrow</button></div></div>`;
  document.body.appendChild(o);$("#trClose").onclick=()=>o.remove()}
 async function onlineCheck(kind,key){if(!DESK_BACKEND||!key)return;try{const r=await fetch(DESK_BACKEND+"?check="+encodeURIComponent(kind)+"&key="+encodeURIComponent(key)+"&env="+DESK_ENV,{cache:"no-store"});const j=await r.json();
- if(j&&j.ok&&(j.status==="Paused"||j.status==="Canceled")){const o=document.createElement("div");o.id="trialEnd";o.innerHTML=`<div class="card" role="dialog" aria-modal="true" aria-labelledby="psH"><h2 id="psH">This License Is ${j.status==="Paused"?"Paused":"Canceled"}</h2><p class="small">Your data is safe on this device. Contact Rashad to turn it back on, or download a backup.</p><div class="row"><a class="btn" href="../index.html#contact">Contact Rashad</a><button class="btn alt" type="button" id="psExport">Download backup</button></div></div>`;document.body.appendChild(o);$("#psExport").onclick=exportData}}catch(e){}}
+ const lockTitle=j&&j.ok?{Paused:"This License Is Paused",Canceled:"This License Is Canceled","Not found":"This Link Isn't Recognized"}[j.status]:"";
+ if(lockTitle){const o=document.createElement("div");o.id="trialEnd";o.innerHTML=`<div class="card" role="dialog" aria-modal="true" aria-labelledby="psH"><h2 id="psH">${lockTitle}</h2><p class="small">${j.status==="Not found"?"It doesn't match a trial or plan on file. Please open the newest link from your email, or contact Rashad. Your data is safe on this device.":"Your data is safe on this device. Contact Rashad to turn it back on, or download a backup."}</p><div class="row"><a class="btn" href="../index.html#contact">Contact Rashad</a><button class="btn alt" type="button" id="psExport">Download backup</button></div></div>`;document.body.appendChild(o);$("#psExport").onclick=exportData}}catch(e){}}
 function trialHash(s){let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return (h>>>0).toString(36).toUpperCase().padStart(6,"0").slice(0,6)}
 function trialKey(tools,biz,start){return "RF-"+start.replace(/-/g,"")+"-"+trialHash(tools+"|"+biz.trim().toLowerCase()+"|"+start)}
 function readTrial(){const q=new URLSearchParams(location.search);
@@ -150,8 +151,9 @@ document.addEventListener("DOMContentLoaded",()=>{if(DESK_ENV==="staging"){const
 """
 
 from products_data import PRODUCTS as _PRODUCTS
-APP_VERSION = "1.5"
+APP_VERSION = "1.6"
 RELEASE_NOTES = [
+    ("1.6", "December 12, 2026", ["Trial and license links are checked online: a link that doesn't match a trial or plan on file is locked. Your data stays safe on your device."]),
     ("1.5", "November 16, 2026", ["Built-in Help: this overview, a user guide and release notes, in every tool.", "Test environment: staging and test copies keep their data separate from your live data."]),
     ("1.4", "November 15, 2026", ["Support snapshot: send a copy of your setup with names, phone numbers and emails replaced, so problems can be fixed without seeing customer data.", "Branded meeting previews with your name, color and logo."]),
     ("1.3", "November 15, 2026", ["Starter edition: license link, weekly backup and restore, renewal reminders, and a pause screen if a plan lapses (your data is kept)."]),

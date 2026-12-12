@@ -19,6 +19,10 @@
 | Every 2 hours | Leads and Prospects move forward on their own: outreach email sent → Contacted, they reply → Replied, Calendly booking → Booked, trial started → Trial, email with "proposal" in the subject sent → Proposal sent, paid order or Active license → Won, "STOP" reply → Do not contact |
 | A founding client pays (or you use Desk ▸ Mark as founding client) | The website's "founding spots left" counter updates by itself within 10 minutes |
 
+**Daily limit (Dec 12, 2026):** website requests that get automatic emails (visitor reply, trial link, your alert, AI draft) are capped at `WEBSITE_EMAIL_DAILY_LIMIT` (20) a day. Past it, requests are still saved to Leads (Notes: "daily email limit reached"), orders are still logged, nothing is emailed now or later, and you get one `[Limit]` alert. This keeps a bot from using up Gmail's sending limit or mailing strangers from your account.
+
+**License checks (Dec 12, 2026):** the apps ask the lead engine about every trial and license link. A key that is on no Licenses row answers `Not found` and the app locks; an older key of a real row (renewed early, or the trial it started as) follows that row's status. Links made by hand with the internal link generator need a Licenses row.
+
 Each automatic email can be turned off in `CFG`: `AUTO_SEND_TRIAL_LINKS`, `AUTO_SEND_LICENSE_LINKS`, `AUTO_MATCH_PAYMENTS`. Timing is set by `TRIAL_REMINDER_DAYS`, `RENEWAL_REMINDER_DAYS` and `PAUSE_AFTER_DAYS_PAST_DUE`.
 
 ## Updating The Code Later

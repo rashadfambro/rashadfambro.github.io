@@ -25,6 +25,7 @@ class Sheet {
 const drive = { folders: [], files: [] };
 const book = { getId: () => 'SHEET1', getName: () => 'Leads - Rashad Fambro Consulting', sheets: {}, getSheetByName(n) { return this.sheets[n] || null; }, insertSheet(n) { return (this.sheets[n] = new Sheet(n)); }, getUrl() { return 'https://docs.google.com/spreadsheets/d/TEST/edit'; }, getSheets() { return Object.values(this.sheets); }, deleteSheet(sh) { delete this.sheets[sh.name]; } };
 const cache = {};
+const props = { ADMIN_TOKEN: 'T'.repeat(32), 'webEmails:20200101': '7' };   // an old day's count, which the first request of a new day removes
 const RealDate = Date;
 class FakeDate extends RealDate { constructor(...a) { if (a.length === 0) super(NOW.getTime()); else super(...a); } static now() { return NOW.getTime(); } }
 const ctx = {
@@ -43,7 +44,8 @@ const ctx = {
         .replace(/\bd\b/, d.getUTCDate()).replace('dd', p(d.getUTCDate())).replace('HH', p(d.getUTCHours())).replace('mm', p(d.getUTCMinutes())).replace('ss', p(d.getUTCSeconds())); } },
   Session: { getScriptTimeZone: () => 'UTC', getActiveUser: () => ({ getEmail: () => '' }) },
   CacheService: { getScriptCache: () => ({ get: (k) => (k in cache ? cache[k] : null), put: (k, v) => { cache[k] = v; }, remove: (k) => { delete cache[k]; } }) },
-  PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k === 'ADMIN_TOKEN' ? 'T'.repeat(32) : null) }) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); },
+    deleteProperty: (k) => { delete props[k]; }, getKeys: () => Object.keys(props) }) },
   LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
   ScriptApp: { getProjectTriggers: () => [], newTrigger: () => { const t = { timeBased() { return t; }, atHour() { return t; }, everyDays() { return t; }, everyHours() { return t; }, onWeekDay() { return t; }, forSpreadsheet() { return t; }, onEdit() { return t; }, create() {} }; return t; }, WeekDay: {} },
   ContentService: { createTextOutput: (s) => ({ setMimeType: () => s }), MimeType: {} },
@@ -55,7 +57,7 @@ const ctx = {
   UrlFetchApp: { fetch: () => ({ getContentText: () => '{}', getResponseCode: () => 200 }) },
 };
 vm.createContext(ctx);
-vm.runInContext(src + '\n;globalThis.__api = { doPost, doGet, clearTestData, runTestCycle, handleLead_, issueTrial_, activateRow_, onLicenseEdit, runLicenses, runFollowUps, weeklyDigest, adminAction_, sheet_, matchPayments, syncPipeline, backupSheet, checkLicense_, CFG, LICENSE_HEADERS, LEAD_HEADERS, ORDER_HEADERS, PROSPECT_HEADERS };', ctx);
+vm.runInContext(src + '\n;globalThis.__api = { doPost, doGet, clearTestData, runTestCycle, handleLead_, issueTrial_, activateRow_, onLicenseEdit, runLicenses, runFollowUps, weeklyDigest, adminAction_, sheet_, matchPayments, syncPipeline, backupSheet, checkLicense_, licenseKey_, trialKey_, CFG, LICENSE_HEADERS, LEAD_HEADERS, ORDER_HEADERS, PROSPECT_HEADERS };', ctx);
 const A = ctx.__api;
 A.CFG.BOOKING_URL = 'https://calendly.com/example/free-workflow-audit';
 A.CFG.CREATE_REPLY_DRAFT = true;
@@ -157,4 +159,50 @@ result.short = {
 tag('test environment');
 A.clearTestData();
 result.test.cleared = !Object.keys(book.sheets).some(n => n.startsWith('TEST '));
+
+// 9. License checks: a key that was never issued is refused; an older key of a real row follows that row's status
+{
+  const L = A.sheet_('Licenses', A.LICENSE_HEADERS);
+  const real = L.rows.slice(1).find(r => r[4] === 'Active' && String(r[0]).startsWith('RFL-'));
+  const oldKey = A.licenseKey_(String(real[1]), String(real[2]), '2026-10-01');      // issued before a renewal replaced it
+  const oldTrial = A.trialKey_(String(real[1]), String(real[2]), '2026-09-01');      // the trial this row started as
+  const forged = A.licenseKey_('chat,salon', 'Made Up Biz', '2099-12-31');            // anyone can compute this, but it's on no row
+  const chk = (key) => JSON.parse(A.doGet({ parameter: { check: 'license', key } }));
+  result.keys = { current: chk(real[0]), oldKey: chk(oldKey), oldTrial: chk(oldTrial), forged: chk(forged),
+    forgedTrial: chk(A.trialKey_('chat', 'Made Up Biz', '2026-11-19')), junk: chk('hello') };
+  const pausedRow = L.rows.findIndex(r => r === real) + 1;
+  L.getRange(pausedRow, 5).setValue('Paused');
+  result.keys.oldKeyPaused = chk(oldKey);
+  L.getRange(pausedRow, 5).setValue('Active');
+}
+
+// 10. Daily limit on emails that website requests can trigger
+{
+  A.CFG.WEBSITE_EMAIL_DAILY_LIMIT = 3;
+  for (const k of Object.keys(props)) if (k.startsWith('webEmails:') && k !== 'webEmails:20200101') delete props[k];
+  for (const k of Object.keys(cache)) if (k.startsWith('webEmailsAlert:')) delete cache[k];
+  const from = sent.length, L = A.sheet_('Leads', A.LEAD_HEADERS), O = A.sheet_('Orders', A.ORDER_HEADERS), Lic = A.sheet_('Licenses', A.LICENSE_HEADERS);
+  const leads0 = L.rows.length, lic0 = Lic.rows.length, ord0 = O.rows.length;
+  const post = (b) => JSON.parse(A.doPost({ postData: { contents: JSON.stringify(b) } }));
+  const replies = [];
+  for (let i = 1; i <= 8; i++) replies.push(post({ type: 'lead', form: i % 4 === 0 ? 'order' : i % 2 ? 'trial' : 'audit', Name: 'Bot ' + i, Business: 'Bot Biz ' + i,
+    Email: 'victim' + i + '@example.com', Package: 'ChatDesk setup', 'Amount due': '1000' }));
+  const mails = sent.slice(from);
+  const strangers = [...new Set(mails.filter(m => m.to !== 'rashadfambro@gmail.com').map(m => m.to))];
+  const later = L.rows.slice(leads0);
+  const fuFrom = sent.length;
+  for (const r of later) r[0] = new Date(NOW - 20 * day);
+  for (let i = 0; i < 3; i++) A.runFollowUps();
+  result.limit = {
+    allOk: replies.every(r => r.ok), saved: L.rows.length - leads0, strangers: strangers.sort(),
+    limitAlerts: mails.filter(m => m.to === 'rashadfambro@gmail.com' && /^\[Limit\]/.test(m.subject)).length,
+    ownerAlerts: mails.filter(m => m.to === 'rashadfambro@gmail.com' && !/^\[Limit\]/.test(m.subject)).length,
+    trialsStarted: Lic.rows.length - lic0, ordersLogged: O.rows.length - ord0,
+    notes: later.filter(r => /daily email limit reached/.test(r[22] || '')).length,
+    followUpsToLimited: sent.slice(fuFrom).filter(m => later.slice(3).some(r => r[7] === m.to)).length,
+    oldDayRemoved: !('webEmails:20200101' in props),
+  };
+}
+tag('website email limit');
+
 console.log(JSON.stringify({ mails: sent, result }));

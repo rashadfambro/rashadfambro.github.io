@@ -4,6 +4,9 @@ LE01  Code.gs parses as JavaScript.
 LE02  trialKey_/licenseKey_ in Code.gs equal trialKey/licenseKey in every prototype.
 LE03  A trial link built by Code.gs opens as a valid branded trial in the real app (browser).
 LE04  A license link built by Code.gs opens as a licensed Starter edition in the real app (browser).
+LE11  License check: keys never issued are refused ("Not found"); older keys of a real row follow that row's status.
+LE12  Daily limit on website-triggered emails: requests past it are saved, send nothing now or later, one owner alert.
+LE13  The apps lock when the lead engine answers "Not found", and stay open for a key on file (browser).
 """
 import json, os, re, shutil, subprocess, pathlib, datetime
 import pytest
@@ -168,7 +171,7 @@ def test_LE09_staging_test_environment_is_isolated():
     assert r["testPost"]["ok"]
     assert {"TEST Leads", "TEST Licenses", "TEST Orders"} <= set(t["tabs"]), t["tabs"]
     assert t["prodUnchanged"] and t["allToOwner"] and t["tagged"] >= 3 and t["reminder"]
-    assert t["check"] is True and t["checkInProd"] == "Unknown"      # production has no record of test licenses
+    assert t["check"] is True and t["checkInProd"] == "Not found"    # production has no record of test licenses
     assert t["cleared"]
 
 
@@ -185,3 +188,52 @@ def test_LE10_short_links_in_emails():
     assert sh["testResolve"]["ok"] and sh["testResolve"]["url"].startswith("https://rashadfambro.github.io/prototypes/")
     assert sh["testInProd"] == {"ok": False, "error": "not found"} and sh["bad"] == {"ok": False, "error": "bad key"}
     assert sh["prodResolve"]["ok"] and "biz=" in sh["prodResolve"]["url"] and sh["testMailLink"]
+
+
+def _harness_result():
+    out = subprocess.run([NODE, str(ROOT / "tests" / "email_harness.js"), str(CODE)], capture_output=True, text=True, check=True).stdout
+    return json.loads(out)["result"]
+
+
+def test_LE11_unknown_license_keys_are_refused():
+    """The key formula is public (the apps check it offline), so the lead engine is the authority: a key that is on
+    no Licenses row is refused, while an older key of a real row (renewed early, or the trial it started as) follows that row."""
+    k = _harness_result()["keys"]
+    assert k["current"]["valid"] and k["current"]["status"] == "Active"
+    assert k["oldKey"]["valid"] and k["oldKey"]["status"] == "Active" and k["oldKey"]["replaced"]
+    assert k["oldTrial"]["valid"] and k["oldTrial"]["status"] == "Active"
+    assert k["oldKeyPaused"]["status"] == "Paused" and not k["oldKeyPaused"]["valid"]
+    for name in ("forged", "forgedTrial", "junk"):
+        assert k[name] == {"ok": True, "valid": False, "status": "Not found"}, (name, k[name])
+
+
+def test_LE12_daily_limit_on_website_emails():
+    """With the limit at 3, 8 bot requests to strangers' addresses: all are saved and answered ok, only the first 3 get
+    automatic emails, the rest get no trial, reply, alert or later follow-ups, orders are still logged, and the owner
+    gets exactly one limit alert. The first request of a new day clears older days' counts."""
+    r = _harness_result()["limit"]
+    assert r["allOk"] and r["saved"] == 8
+    assert r["strangers"] == ["victim1@example.com", "victim2@example.com", "victim3@example.com"], r["strangers"]
+    assert r["ownerAlerts"] == 3 and r["limitAlerts"] == 1
+    assert r["trialsStarted"] == 2 and r["ordersLogged"] == 2 and r["notes"] == 5
+    assert r["followUpsToLimited"] == 0 and r["oldDayRemoved"]
+
+
+@pytest.mark.parametrize("answer,locked", [({"ok": True, "valid": False, "status": "Not found"}, True),
+                                           ({"ok": True, "valid": True, "status": "Active"}, False)])
+def test_LE13_app_locks_links_not_on_file(make_page, base_url, tmp_path, answer, locked):
+    page_file = ROOT / os.environ.get("SITE_PATH", "/").strip("/") / "prototypes" / "suite.html"
+    if '"Not found"' not in page_file.read_text(encoding="utf-8"):
+        pytest.skip("not promoted to this environment yet")
+    until = (datetime.date.today() + datetime.timedelta(days=31)).isoformat()
+    link = run_gs([{"fn": "link", "kind": "license", "tools": "chat,salon", "biz": "Glow Studio", "date": until}], tmp_path)[0]
+    w = make_page()
+    w.page.route(re.compile(r"https://script\.google\.com/.*"), lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(answer)))
+    w.page.goto(link["url"].replace("https://rashadfambro.github.io/prototypes/", base_url + "prototypes/"))
+    w.page.wait_for_selector(".banner"); w.page.wait_for_timeout(600)
+    assert not w.errors, w.errors
+    if locked:
+        assert w.page.inner_text("#psH") == "This Link Isn't Recognized"
+        assert "newest link from your email" in w.page.inner_text("#trialEnd")
+    else:
+        assert w.page.locator("#psH").count() == 0 and "licensed to Glow Studio" in w.page.inner_text(".banner")

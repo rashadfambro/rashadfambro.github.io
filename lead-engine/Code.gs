@@ -42,6 +42,9 @@ const CFG = {
   // Automation switches (Rashad approved automatic trial, license and reminder emails on Nov 15, 2026)
   AUTO_SEND_TRIAL_LINKS: true,     // email the branded trial link as soon as a trial request arrives
   AUTO_SEND_LICENSE_LINKS: true,   // email the Starter license link when a row's Status becomes Active or a payment is recorded
+  WEBSITE_EMAIL_DAILY_LIMIT: 20,   // website requests a day that get automatic emails (visitor reply, trial link, your alert, AI draft).
+                                   // Past it, requests are still saved and you get one "limit reached" alert that day, so a bot
+                                   // can't use up Gmail's daily sending limit or send mail to strangers from your account.
   AUTO_MATCH_PAYMENTS: true,       // read Square/PayPal payment emails and record matching payments automatically
   TRIAL_REMINDER_DAYS: [3, 1],     // trial reminder emails (days before the end)
   RENEWAL_REMINDER_DAYS: 5,        // renewal reminder before a paid-through date
@@ -170,12 +173,46 @@ function handleLead_(d) {
 
   const row = existing || sh.getLastRow();
   const isTrial = /trial/i.test(lead.form), isOrder = /order/i.test(lead.form);
-  if (isTrial) { issueTrial_(lead); bumpStatus_(sh, row, 'Trial'); }                  // trial emails replace audit follow-ups
+  if (!websiteEmailAllowed_()) {
+    // Daily limit reached: keep the request but send nothing now or later. Orders are still logged so payments can be matched.
+    if (isOrder) { logOrder_(lead); bumpStatus_(sh, row, 'Ordered'); }
+    if (!existing) sh.getRange(row, 21).setValue(CFG.FOLLOW_UP_DAYS.length);   // no automatic follow-ups either
+    note_(sh, row, 'daily email limit reached: no automatic emails sent' + (isTrial ? ', trial not started' : '') + (existing ? '' : ', follow-ups off'), 23);
+    limitAlertOnce_();
+    return { ok: true, id: lead.id };
+  }
+  if (isTrial) { issueTrial_(lead); bumpStatus_(sh, row, 'Trial'); }                // trial emails replace audit follow-ups
   else if (isOrder) { const id = logOrder_(lead); sendOrderAck_(lead, id); bumpStatus_(sh, row, 'Ordered'); }
   else if (CFG.SEND_PROSPECT_ACK && !existing) sendAck_(lead);
   notifyOwner_(lead, !!existing);
   if (CFG.CREATE_REPLY_DRAFT && !isTrial && !isOrder) createDraft_(lead);
   return { ok: true, id: lead.id };
+}
+
+/** Counts website requests that get automatic emails today (production and TEST counted apart). False once the daily limit is reached. */
+function websiteEmailAllowed_() {
+  const props = PropertiesService.getScriptProperties();
+  const prefix = 'webEmails:' + (isTest_() ? 'test:' : '');
+  const key = prefix + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd');
+  const n = Number(props.getProperty(key) || 0);
+  if (n >= CFG.WEBSITE_EMAIL_DAILY_LIMIT) return false;
+  if (!n) props.getKeys().filter(k => k.indexOf(prefix) === 0 && k !== key && /^\d{8}$/.test(k.slice(prefix.length))).forEach(k => props.deleteProperty(k));   // drop old days
+  props.setProperty(key, String(n + 1));
+  return true;
+}
+
+/** One alert a day when the limit is reached, so you know to check the Leads tab. */
+function limitAlertOnce_() {
+  const cache = CacheService.getScriptCache();
+  const key = 'webEmailsAlert:' + (isTest_() ? 'test:' : '') + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd');
+  if (cache.get(key)) return;
+  cache.put(key, '1', 21600);
+  send_(CFG.OWNER_EMAIL, '[Limit] Daily website email limit reached',
+    'More than ' + CFG.WEBSITE_EMAIL_DAILY_LIMIT + ' website requests arrived today, so new ones are saved to the Leads tab without automatic emails ' +
+    '(no reply, trial link, alert or follow-ups). This usually means a bot is filling in the forms.\n\n' +
+    'Check the Leads tab for real requests (their Notes say "daily email limit reached") and reply or start their trial from the Command Center. ' +
+    'Mark the rest as Spam. To change the limit, edit WEBSITE_EMAIL_DAILY_LIMIT in CFG.\n\n' +
+    'Lead sheet: ' + SpreadsheetApp.getActiveSpreadsheet().getUrl(), { name: CFG.BUSINESS + ' Leads' });
 }
 
 function normalize_(d) {
@@ -432,7 +469,18 @@ function checkLicense_(d) {
     const valid = status === 'Active' || status === 'Past due' || (status === 'Trial' && daysLeft !== null && daysLeft >= 0);
     return { ok: true, valid: valid, status: status, tools: rows[r][1], plan: rows[r][5], ends: ends ? ymd_(ends) : null, daysLeft: daysLeft };
   }
-  return { ok: true, valid: true, status: 'Unknown' };   // unknown keys keep working offline-style; the app's own date check still applies
+  // Not the current key of any row. An older key of a real row (a trial that became a plan, or a license renewed
+  // before the client opened the new link) still follows that row's status. Anything else was never issued, so the app locks.
+  const m = key.match(/^(RFL?)-(\d{4})(\d{2})(\d{2})-[A-Z0-9]{6}$/);
+  if (m) {
+    const date = m[2] + '-' + m[3] + '-' + m[4], make = m[1] === 'RFL' ? licenseKey_ : trialKey_;
+    for (let r = rows.length - 1; r >= 1; r--) {
+      if (!rows[r][1] || !rows[r][2] || make(String(rows[r][1]), String(rows[r][2]), date) !== key) continue;
+      const status = rows[r][4], ends = rows[r][7];
+      return { ok: true, valid: ['Active', 'Past due', 'Trial'].indexOf(status) >= 0, status: status, replaced: true, ends: ends ? ymd_(ends) : null };
+    }
+  }
+  return { ok: true, valid: false, status: 'Not found' };
 }
 
 /** Issue (or renew) the paid Starter license for a row: paid through +1 month, new link, email. */

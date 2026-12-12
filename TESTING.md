@@ -170,7 +170,7 @@ Apps Script backends (lead engine, Command Center) follow the same path: simulat
 |---|---|---|---|---|---|---|
 | Website (index, products, industries, privacy) | test_smoke | test_regression R01-R77 | test_security | test_performance | test_load | `backup/prod-*` branch on every promote + zip on EHD 2 |
 | All 15 tool apps + Desk Suite | test_tools T-SMOKE | T-REG (trial, license, forged key, snapshot) + T-HELP (overview, user guide, release notes) + R75 | T-SEC (CSP, no third-party scripts, hostile input) | T-PERF | T-LOAD (8 parallel) | Client: Download backup / Restore backup; support snapshot (anonymized) |
-| Lead engine (Apps Script) | LIVE01-02 (read-only, live) | LE02-LE09 (every email, payments, status sync, backups, test-data isolation) | LE06, LE08 (admin token refused and logged) | - | quotas documented | Nightly Sheet copy, 30 kept; code in git and EHD 2 |
+| Lead engine (Apps Script) | LIVE01-02 (read-only, live) | LE02-LE09 (every email, payments, status sync, backups, test-data isolation), LE13 (apps lock links not on file) | LE06, LE08 (admin token refused and logged), LE11 (keys never issued are refused), LE12 (daily limit on website-triggered emails) | - | quotas documented | Nightly Sheet copy, 30 kept; code in git and EHD 2 |
 | Command Center (Apps Script) | CC03 | CC01, CC03 (pipeline board, drawer, email, trial, test-data switch), CC04 (business-only inbox, prospect actions, test data) | CC02, CC04 (owner-only on every function) | - | - | Same Sheet backup; code in git |
 
 ## Reproducing A Client Setup
