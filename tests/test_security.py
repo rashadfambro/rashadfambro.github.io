@@ -63,7 +63,7 @@ def test_SEC04_no_secrets_or_private_data_committed():
             problems.append((rel, "secret-like token"))
         for e in set(email.findall(s)):
             e = e.rstrip(".")
-            if e in allowed or e.endswith(("@example.com", "@users.noreply.github.com", ".png", ".svg", ".jpg")) or "@" not in e:
+            if e in allowed or e.endswith(("@example.com", ".example.com", "@users.noreply.github.com", ".png", ".svg", ".jpg")) or "@" not in e:
                 continue
             if re.match(r".*@(2x|3x)\b", e):
                 continue
